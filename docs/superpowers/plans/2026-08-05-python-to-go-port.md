@@ -47,8 +47,8 @@ Root module (zero deps):
 | `LICENSE` | verbatim copy |
 | `.gitignore` | Go-oriented replacement |
 | `turbobulk.go` | package doc, `Version` const |
-| `errors.go` | `ErrTurboBulk` + 5 error types |
 | `types.go` | response structs + custom JSON decoding |
+| `errors.go` | `ErrTurboBulk` + 5 error types |
 | `options.go` | internal `request` struct + all option types |
 | `client.go` | `Client`, `New`, transport, `checkResponse` |
 | `models.go` | `Models`, `ModelSchema`, `Template` |
@@ -78,15 +78,17 @@ Docs: `README.md`, `CHANGELOG.md`, `SECURITY.md`, `docs/{index,quickstart,user-g
 
 ## Phase 1: Library Foundation
 
-### Task 1: Repo scaffolding, LICENSE, errors
+### Task 1: Repo scaffolding, LICENSE, response types
 
 **Files:**
-- Create: `LICENSE` (copy), `.gitignore`, `turbobulk.go`, `errors.go`
-- Test: `errors_test.go`
+- Create: `LICENSE` (copy), `.gitignore`, `turbobulk.go`, `types.go`
+- Test: `types_test.go`
 
 **Interfaces:**
 - Consumes: nothing (first task).
-- Produces: `turbobulk.Version` (string const), `ErrTurboBulk` (error), and types `*AuthError`, `*JobFailedError`, `*ValidationError`, `*ConnectionError`, `*HTTPError`. Every later task uses these for error returns.
+- Produces: `turbobulk.Version` (string const) and the response types `JobResult`, `JobData`, `JobError`, `PostHookResult`, `ExportResult`, `ModelInfo`, `ModelSchema`, `SchemaField`. Task 2's `JobFailedError` embeds `*JobResult`; every later library task returns one of these.
+
+**Background:** every struct carries a `Raw map[string]json.RawMessage` holding the complete decoded object, so server fields not modeled here stay reachable. This requires a custom `UnmarshalJSON` on each type: decode into `Raw` first, then decode the known fields. Response shapes are documented in `$PY/docs/api-reference.md:189-215` (load), `:251-275` (delete), `:315-362` (export), and `:399-468` (job status).
 
 - [ ] **Step 1: Copy LICENSE and verify checksum**
 
@@ -169,245 +171,7 @@ const Version = "0.1.13"
 
 `0.1.13` matches `$PY/pyproject.toml` and `$PY/src/turbobulk_client/__init__.py`. (Note: `$PY/CHANGELOG.md`'s newest entry says `0.1.3`. The Python repo is internally inconsistent there; follow `pyproject.toml`, and see Task 26 for how the CHANGELOG handles this.)
 
-- [ ] **Step 4: Write the failing test `errors_test.go`**
-
-```go
-package turbobulk
-
-import (
-	"context"
-	"errors"
-	"fmt"
-	"strings"
-	"testing"
-)
-
-func TestAllErrorsUnwrapToSentinel(t *testing.T) {
-	cases := []struct {
-		name string
-		err  error
-	}{
-		{"auth", &AuthError{StatusCode: 403, Detail: "nope"}},
-		{"jobFailed", &JobFailedError{Msg: "boom"}},
-		{"validation", &ValidationError{Msg: "bad"}},
-		{"connection", &ConnectionError{Op: "get", Err: errors.New("dial")}},
-		{"http", &HTTPError{StatusCode: 500, Status: "500 Internal Server Error"}},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			if !errors.Is(tc.err, ErrTurboBulk) {
-				t.Errorf("errors.Is(%T, ErrTurboBulk) = false, want true", tc.err)
-			}
-			if tc.err.Error() == "" {
-				t.Error("Error() returned empty string")
-			}
-		})
-	}
-}
-
-func TestErrorsAsSpecificTypes(t *testing.T) {
-	var wrapped error = fmt.Errorf("context: %w", &AuthError{StatusCode: 401, Detail: "bad token"})
-
-	var authErr *AuthError
-	if !errors.As(wrapped, &authErr) {
-		t.Fatal("errors.As did not match *AuthError")
-	}
-	if authErr.StatusCode != 401 {
-		t.Errorf("StatusCode = %d, want 401", authErr.StatusCode)
-	}
-
-	var jobErr *JobFailedError
-	if errors.As(wrapped, &jobErr) {
-		t.Error("errors.As matched *JobFailedError on an *AuthError")
-	}
-}
-
-func TestConnectionErrorUnwrapsTransportError(t *testing.T) {
-	err := &ConnectionError{Op: "poll", Err: context.DeadlineExceeded}
-
-	if !errors.Is(err, ErrTurboBulk) {
-		t.Error("errors.Is(err, ErrTurboBulk) = false, want true")
-	}
-	if !errors.Is(err, context.DeadlineExceeded) {
-		t.Error("errors.Is(err, context.DeadlineExceeded) = false, want true")
-	}
-}
-
-func TestAuthErrorIncludesHint(t *testing.T) {
-	err := &AuthError{StatusCode: 403, Detail: "Invalid v1 token", Hint: "use nbt_ prefix"}
-	got := err.Error()
-	for _, want := range []string{"403", "Invalid v1 token", "use nbt_ prefix"} {
-		if !strings.Contains(got, want) {
-			t.Errorf("Error() = %q, missing %q", got, want)
-		}
-	}
-}
-
-func TestJobFailedErrorCarriesResult(t *testing.T) {
-	res := &JobResult{JobID: "abc", Status: "errored"}
-	err := &JobFailedError{Msg: "job failed", Result: res}
-	if err.Result.JobID != "abc" {
-		t.Errorf("Result.JobID = %q, want %q", err.Result.JobID, "abc")
-	}
-}
-```
-
-`TestJobFailedErrorCarriesResult` references `JobResult`, defined in Task 2. To keep this task self-contained and compiling, add a minimal placeholder in `errors.go` now and let Task 2 move it to `types.go`:
-
-```go
-// Placeholder — Task 2 replaces this with the full definition in types.go.
-type JobResult struct {
-	JobID  string
-	Status string
-}
-```
-
-- [ ] **Step 5: Run the test to verify it fails**
-
-Run: `go test ./... -run TestAllErrorsUnwrapToSentinel -v`
-Expected: FAIL — `undefined: AuthError`, `undefined: ErrTurboBulk`, etc.
-
-- [ ] **Step 6: Write `errors.go`**
-
-```go
-package turbobulk
-
-import (
-	"errors"
-	"fmt"
-	"strings"
-)
-
-// ErrTurboBulk is the sentinel that every error produced by this package
-// unwraps to. It is the equivalent of the Python client's TurboBulkError base
-// class: errors.Is(err, ErrTurboBulk) matches any client error, while errors.As
-// reaches a specific type.
-var ErrTurboBulk = errors.New("turbobulk")
-
-// AuthError reports an authentication or authorization failure (HTTP 401/403).
-// Hint carries the v2-token format guidance when the configured token does not
-// look like a v2 token.
-type AuthError struct {
-	StatusCode int
-	Detail     string
-	Hint       string
-}
-
-func (e *AuthError) Error() string {
-	var b strings.Builder
-	fmt.Fprintf(&b, "%d Authentication failed", e.StatusCode)
-	if e.Detail != "" {
-		fmt.Fprintf(&b, ": %s", e.Detail)
-	}
-	if e.Hint != "" {
-		fmt.Fprintf(&b, "\n\n%s", e.Hint)
-	}
-	return b.String()
-}
-
-// Unwrap reports ErrTurboBulk so errors.Is matches the package sentinel.
-func (e *AuthError) Unwrap() error { return ErrTurboBulk }
-
-// JobFailedError reports a bulk job that finished in the errored or failed
-// state. Result holds the full job status response.
-type JobFailedError struct {
-	Msg    string
-	Result *JobResult
-}
-
-func (e *JobFailedError) Error() string { return e.Msg }
-
-// Unwrap reports ErrTurboBulk so errors.Is matches the package sentinel.
-func (e *JobFailedError) Unwrap() error { return ErrTurboBulk }
-
-// ValidationError reports a dry-run or pre-validation failure. Errors holds the
-// server's error entries, whose element shape the API does not specify.
-type ValidationError struct {
-	Msg    string
-	Errors []any
-}
-
-func (e *ValidationError) Error() string { return e.Msg }
-
-// Unwrap reports ErrTurboBulk so errors.Is matches the package sentinel.
-func (e *ValidationError) Unwrap() error { return ErrTurboBulk }
-
-// ConnectionError reports a transport-level failure. Op names the operation
-// that failed and Err is the underlying error, which stays reachable through
-// errors.Is and errors.As.
-type ConnectionError struct {
-	Op  string
-	Err error
-}
-
-func (e *ConnectionError) Error() string {
-	return fmt.Sprintf("turbobulk: %s: %v", e.Op, e.Err)
-}
-
-// Unwrap reports both ErrTurboBulk and the wrapped transport error, so
-// errors.Is matches the package sentinel and errors such as
-// context.DeadlineExceeded alike.
-func (e *ConnectionError) Unwrap() []error { return []error{ErrTurboBulk, e.Err} }
-
-// HTTPError reports a non-2xx response that is not an authentication failure.
-type HTTPError struct {
-	StatusCode int
-	Status     string
-	Body       []byte
-}
-
-func (e *HTTPError) Error() string {
-	if len(e.Body) == 0 {
-		return fmt.Sprintf("turbobulk: HTTP %s", e.Status)
-	}
-	return fmt.Sprintf("turbobulk: HTTP %s: %s", e.Status, truncate(string(e.Body), 512))
-}
-
-// Unwrap reports ErrTurboBulk so errors.Is matches the package sentinel.
-func (e *HTTPError) Unwrap() error { return ErrTurboBulk }
-
-func truncate(s string, n int) string {
-	if len(s) <= n {
-		return s
-	}
-	return s[:n] + "..."
-}
-```
-
-Note `ConnectionError.Unwrap` returns `[]error` (multi-error unwrap, Go 1.20+) so both the sentinel and the transport error match. The other four return a single `error`.
-
-- [ ] **Step 7: Run tests to verify they pass**
-
-Run: `go test ./... -v`
-Expected: PASS, all six tests.
-
-- [ ] **Step 8: Verify formatting and vet**
-
-Run: `gofmt -l . && go vet ./...`
-Expected: no output from either.
-
-- [ ] **Step 9: Commit**
-
-```bash
-git add LICENSE .gitignore turbobulk.go errors.go errors_test.go go.mod
-git commit -m "feat: add module scaffolding, LICENSE, and error hierarchy"
-```
-
----
-
-### Task 2: Response types
-
-**Files:**
-- Create: `types.go`, `types_test.go`
-- Modify: `errors.go` — remove the placeholder `JobResult` added in Task 1
-
-**Interfaces:**
-- Consumes: `ErrTurboBulk` and the error types from Task 1.
-- Produces: `JobResult`, `JobData`, `JobError`, `PostHookResult`, `ExportResult`, `ModelInfo`, `ModelSchema`, `SchemaField`. Every subsequent library task returns one of these.
-
-**Background:** every struct carries a `Raw map[string]json.RawMessage` holding the complete decoded object, so server fields not modeled here stay reachable. This requires a custom `UnmarshalJSON` on each type: decode into `Raw` first, then decode the known fields. Response shapes are documented in `$PY/docs/api-reference.md:189-215` (load), `:251-275` (delete), `:315-362` (export), and `:399-468` (job status).
-
-- [ ] **Step 1: Write the failing test `types_test.go`**
+- [ ] **Step 4: Write the failing test `types_test.go`**
 
 ```go
 package turbobulk
@@ -640,12 +404,12 @@ func TestExportResultDecodesCacheMiss(t *testing.T) {
 }
 ```
 
-- [ ] **Step 2: Run the test to verify it fails**
+- [ ] **Step 5: Run the test to verify it fails**
 
 Run: `go test ./... -run TestJobResult -v`
 Expected: FAIL — `undefined: JobData`, `JobResult has no field Created`, etc.
 
-- [ ] **Step 3: Write `types.go`**
+- [ ] **Step 6: Write `types.go`**
 
 ```go
 package turbobulk
@@ -943,28 +707,249 @@ func (f *SchemaField) UnmarshalJSON(b []byte) error {
 }
 ```
 
-- [ ] **Step 4: Remove the placeholder `JobResult` from `errors.go`**
-
-Delete the placeholder struct added in Task 1 Step 6. `errors.go` should no longer define `JobResult`.
-
-- [ ] **Step 5: Run tests to verify they pass**
+- [ ] **Step 7: Run tests to verify they pass**
 
 Run: `go test ./... -v`
-Expected: PASS, all tests from Tasks 1 and 2.
+Expected: PASS, all eight types tests.
 
-- [ ] **Step 6: Verify formatting and vet**
+- [ ] **Step 8: Verify formatting and vet**
 
 Run: `gofmt -l . && go vet ./...`
 Expected: no output.
 
-- [ ] **Step 7: Commit**
+- [ ] **Step 9: Commit**
 
 ```bash
-git add types.go types_test.go errors.go
-git commit -m "feat: add typed response structs with raw-field passthrough"
+git add LICENSE .gitignore turbobulk.go types.go types_test.go go.mod
+git commit -m "feat: add module scaffolding, LICENSE, and typed response structs"
 ```
 
 ---
+### Task 2: Error hierarchy
+
+**Files:**
+- Create: `errors.go`, `errors_test.go`
+
+**Interfaces:**
+- Consumes: `JobResult` from Task 1, which `JobFailedError` carries.
+- Produces: `ErrTurboBulk` (sentinel) and the types `*AuthError`, `*JobFailedError`, `*ValidationError`, `*ConnectionError`, `*HTTPError`. Every later task uses these for error returns.
+
+- [ ] **Step 1: Write the failing test `errors_test.go`**
+
+```go
+package turbobulk
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+	"testing"
+)
+
+func TestAllErrorsUnwrapToSentinel(t *testing.T) {
+	cases := []struct {
+		name string
+		err  error
+	}{
+		{"auth", &AuthError{StatusCode: 403, Detail: "nope"}},
+		{"jobFailed", &JobFailedError{Msg: "boom"}},
+		{"validation", &ValidationError{Msg: "bad"}},
+		{"connection", &ConnectionError{Op: "get", Err: errors.New("dial")}},
+		{"http", &HTTPError{StatusCode: 500, Status: "500 Internal Server Error"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if !errors.Is(tc.err, ErrTurboBulk) {
+				t.Errorf("errors.Is(%T, ErrTurboBulk) = false, want true", tc.err)
+			}
+			if tc.err.Error() == "" {
+				t.Error("Error() returned empty string")
+			}
+		})
+	}
+}
+
+func TestErrorsAsSpecificTypes(t *testing.T) {
+	var wrapped error = fmt.Errorf("context: %w", &AuthError{StatusCode: 401, Detail: "bad token"})
+
+	var authErr *AuthError
+	if !errors.As(wrapped, &authErr) {
+		t.Fatal("errors.As did not match *AuthError")
+	}
+	if authErr.StatusCode != 401 {
+		t.Errorf("StatusCode = %d, want 401", authErr.StatusCode)
+	}
+
+	var jobErr *JobFailedError
+	if errors.As(wrapped, &jobErr) {
+		t.Error("errors.As matched *JobFailedError on an *AuthError")
+	}
+}
+
+func TestConnectionErrorUnwrapsTransportError(t *testing.T) {
+	err := &ConnectionError{Op: "poll", Err: context.DeadlineExceeded}
+
+	if !errors.Is(err, ErrTurboBulk) {
+		t.Error("errors.Is(err, ErrTurboBulk) = false, want true")
+	}
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Error("errors.Is(err, context.DeadlineExceeded) = false, want true")
+	}
+}
+
+func TestAuthErrorIncludesHint(t *testing.T) {
+	err := &AuthError{StatusCode: 403, Detail: "Invalid v1 token", Hint: "use nbt_ prefix"}
+	got := err.Error()
+	for _, want := range []string{"403", "Invalid v1 token", "use nbt_ prefix"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("Error() = %q, missing %q", got, want)
+		}
+	}
+}
+
+func TestJobFailedErrorCarriesResult(t *testing.T) {
+	res := &JobResult{JobID: "abc", Status: "errored"}
+	err := &JobFailedError{Msg: "job failed", Result: res}
+	if err.Result.JobID != "abc" {
+		t.Errorf("Result.JobID = %q, want %q", err.Result.JobID, "abc")
+	}
+}
+```
+
+- [ ] **Step 2: Run the test to verify it fails**
+
+Run: `go test ./... -run TestAllErrorsUnwrapToSentinel -v`
+Expected: FAIL — `undefined: AuthError`, `undefined: ErrTurboBulk`, etc.
+
+- [ ] **Step 3: Write `errors.go`**
+
+```go
+package turbobulk
+
+import (
+	"errors"
+	"fmt"
+	"strings"
+)
+
+// ErrTurboBulk is the sentinel that every error produced by this package
+// unwraps to. It is the equivalent of the Python client's TurboBulkError base
+// class: errors.Is(err, ErrTurboBulk) matches any client error, while errors.As
+// reaches a specific type.
+var ErrTurboBulk = errors.New("turbobulk")
+
+// AuthError reports an authentication or authorization failure (HTTP 401/403).
+// Hint carries the v2-token format guidance when the configured token does not
+// look like a v2 token.
+type AuthError struct {
+	StatusCode int
+	Detail     string
+	Hint       string
+}
+
+func (e *AuthError) Error() string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "%d Authentication failed", e.StatusCode)
+	if e.Detail != "" {
+		fmt.Fprintf(&b, ": %s", e.Detail)
+	}
+	if e.Hint != "" {
+		fmt.Fprintf(&b, "\n\n%s", e.Hint)
+	}
+	return b.String()
+}
+
+// Unwrap reports ErrTurboBulk so errors.Is matches the package sentinel.
+func (e *AuthError) Unwrap() error { return ErrTurboBulk }
+
+// JobFailedError reports a bulk job that finished in the errored or failed
+// state. Result holds the full job status response.
+type JobFailedError struct {
+	Msg    string
+	Result *JobResult
+}
+
+func (e *JobFailedError) Error() string { return e.Msg }
+
+// Unwrap reports ErrTurboBulk so errors.Is matches the package sentinel.
+func (e *JobFailedError) Unwrap() error { return ErrTurboBulk }
+
+// ValidationError reports a dry-run or pre-validation failure. Errors holds the
+// server's error entries, whose element shape the API does not specify.
+type ValidationError struct {
+	Msg    string
+	Errors []any
+}
+
+func (e *ValidationError) Error() string { return e.Msg }
+
+// Unwrap reports ErrTurboBulk so errors.Is matches the package sentinel.
+func (e *ValidationError) Unwrap() error { return ErrTurboBulk }
+
+// ConnectionError reports a transport-level failure. Op names the operation
+// that failed and Err is the underlying error, which stays reachable through
+// errors.Is and errors.As.
+type ConnectionError struct {
+	Op  string
+	Err error
+}
+
+func (e *ConnectionError) Error() string {
+	return fmt.Sprintf("turbobulk: %s: %v", e.Op, e.Err)
+}
+
+// Unwrap reports both ErrTurboBulk and the wrapped transport error, so
+// errors.Is matches the package sentinel and errors such as
+// context.DeadlineExceeded alike.
+func (e *ConnectionError) Unwrap() []error { return []error{ErrTurboBulk, e.Err} }
+
+// HTTPError reports a non-2xx response that is not an authentication failure.
+type HTTPError struct {
+	StatusCode int
+	Status     string
+	Body       []byte
+}
+
+func (e *HTTPError) Error() string {
+	if len(e.Body) == 0 {
+		return fmt.Sprintf("turbobulk: HTTP %s", e.Status)
+	}
+	return fmt.Sprintf("turbobulk: HTTP %s: %s", e.Status, truncate(string(e.Body), 512))
+}
+
+// Unwrap reports ErrTurboBulk so errors.Is matches the package sentinel.
+func (e *HTTPError) Unwrap() error { return ErrTurboBulk }
+
+func truncate(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	return s[:n] + "..."
+}
+```
+
+Note `ConnectionError.Unwrap` returns `[]error` (multi-error unwrap, Go 1.20+) so both the sentinel and the transport error match. The other four return a single `error`.
+
+- [ ] **Step 4: Run tests to verify they pass**
+
+Run: `go test ./... -v`
+Expected: PASS, the five error tests plus Task 1's.
+
+- [ ] **Step 5: Verify formatting and vet**
+
+Run: `gofmt -l . && go vet ./...`
+Expected: no output from either.
+
+- [ ] **Step 6: Commit**
+
+```bash
+git add errors.go errors_test.go
+git commit -m "feat: add error hierarchy with ErrTurboBulk sentinel"
+```
+
+---
+
 ### Task 3: Options system
 
 **Files:**
@@ -984,7 +969,7 @@ Option-to-call-type matrix (implement exactly this):
 | `WithConflictFields` | yes | — | — | — | — | — |
 | `WithConflictConstraint` | yes | — | — | — | — | — |
 | `WithValidationMode` | yes | — | — | — | — | — |
-| `WithPostHooks` | yes | — | — | — | — | — |
+| `WithPostHooks` | yes | yes | — | — | — | — |
 | `WithApplySaveHooks` | yes | — | — | — | — | — |
 | `WithKeyFields` | — | yes | — | — | — | — |
 | `WithCascadeNullableFKs` | — | yes | — | — | — | — |
@@ -1092,6 +1077,22 @@ func TestDeleteOptionsSetFormFields(t *testing.T) {
 	WithCascadeNullableFKs(false).applyDelete(r)
 	if got := r.form.Get("cascade_nullable_fks"); got != "false" {
 		t.Errorf("cascade_nullable_fks = %q, want false", got)
+	}
+}
+
+func TestPostHooksApplyToLoadAndDelete(t *testing.T) {
+	hooks := map[string]bool{"fix_counters": false}
+
+	load := newTestRequest()
+	WithPostHooks(hooks).applyLoad(load)
+	if load.postHooks == nil {
+		t.Error("postHooks not set on a load request")
+	}
+
+	del := newTestRequest()
+	WithPostHooks(hooks).applyDelete(del)
+	if del.postHooks == nil {
+		t.Error("postHooks not set on a delete request; the server accepts it on both")
 	}
 }
 
@@ -1401,9 +1402,13 @@ func WithValidationMode(mode string) LoadOption {
 	return loadOpt(func(r *request) { r.form.Set("validation_mode", mode) })
 }
 
-// WithPostHooks enables or disables individual post-operation hooks.
-func WithPostHooks(hooks map[string]bool) LoadOption {
-	return loadOpt(func(r *request) { r.postHooks = hooks })
+// WithPostHooks enables or disables individual post-operation hooks. The
+// server accepts it on both load and delete.
+func WithPostHooks(hooks map[string]bool) interface {
+	LoadOption
+	DeleteOption
+} {
+	return writeOpt(func(r *request) { r.postHooks = hooks })
 }
 
 // WithApplySaveHooks controls post-merge SQL fixups for computed fields.
@@ -1852,14 +1857,22 @@ func TestNewMissingTokenFails(t *testing.T) {
 	}
 }
 
+// probe issues a GET through the client so transport behavior and error
+// mapping can be tested before any public API method exists.
+func probe(t *testing.T, c *Client) error {
+	t.Helper()
+	var out any
+	return c.get(context.Background(), c.apiBase()+"/models/", nil, &out)
+}
+
 func TestAuthHeaderForV2Token(t *testing.T) {
 	srv := testutil.NewServer(t, func(w http.ResponseWriter, r *http.Request) {
 		w.Write([]byte(`[]`))
 	})
 	c := mustClient(t, srv.URL, "nbt_key123.plaintextvalue")
 
-	if _, err := c.Models(context.Background()); err != nil {
-		t.Fatalf("Models: %v", err)
+	if err := probe(t, c); err != nil {
+		t.Fatalf("probe: %v", err)
 	}
 	got := srv.Last(t).Header.Get("Authorization")
 	if got != "Bearer nbt_key123.plaintextvalue" {
@@ -1873,8 +1886,8 @@ func TestAuthHeaderForV1Token(t *testing.T) {
 	})
 	c := mustClient(t, srv.URL, "0123456789abcdef0123456789abcdef01234567")
 
-	if _, err := c.Models(context.Background()); err != nil {
-		t.Fatalf("Models: %v", err)
+	if err := probe(t, c); err != nil {
+		t.Fatalf("probe: %v", err)
 	}
 	got := srv.Last(t).Header.Get("Authorization")
 	if got != "Token 0123456789abcdef0123456789abcdef01234567" {
@@ -1889,7 +1902,7 @@ func TestAuthError403WithNonNBTTokenIncludesHint(t *testing.T) {
 	})
 	c := mustClient(t, srv.URL, "plaintext-only-token-value-40chars0000")
 
-	_, err := c.Models(context.Background())
+	err := probe(t, c)
 	var authErr *AuthError
 	if !errors.As(err, &authErr) {
 		t.Fatalf("error is %T, want *AuthError: %v", err, err)
@@ -1909,7 +1922,7 @@ func TestAuthError403WithNBTTokenHasNoHint(t *testing.T) {
 	})
 	c := mustClient(t, srv.URL, "nbt_key123456ab.plaintextvalue")
 
-	_, err := c.Models(context.Background())
+	err := probe(t, c)
 	var authErr *AuthError
 	if !errors.As(err, &authErr) {
 		t.Fatalf("error is %T, want *AuthError", err)
@@ -1930,7 +1943,7 @@ func TestAuthError401WithNonNBTTokenIncludesHint(t *testing.T) {
 	})
 	c := mustClient(t, srv.URL, "some-legacy-token")
 
-	_, err := c.Models(context.Background())
+	err := probe(t, c)
 	if !strings.Contains(err.Error(), "nbt_") {
 		t.Errorf("error = %q, missing the v2 hint", err)
 	}
@@ -1943,7 +1956,7 @@ func TestWritesDisabledIsNotAnAuthError(t *testing.T) {
 	})
 	c := mustClient(t, srv.URL, "nbt_key123456ab.plaintextvalue")
 
-	_, err := c.Models(context.Background())
+	err := probe(t, c)
 	var authErr *AuthError
 	if errors.As(err, &authErr) {
 		t.Fatal("writes-disabled 403 became an *AuthError; it must stay a plain *HTTPError")
@@ -1967,7 +1980,7 @@ func TestNonAuthErrorIsHTTPError(t *testing.T) {
 	})
 	c := mustClient(t, srv.URL, "test-token")
 
-	_, err := c.Models(context.Background())
+	err := probe(t, c)
 	var httpErr *HTTPError
 	if !errors.As(err, &httpErr) {
 		t.Fatalf("error is %T, want *HTTPError", err)
@@ -2278,16 +2291,7 @@ func decodeJSON(resp *http.Response, out any) error {
 
 - [ ] **Step 5: Run tests to verify they pass**
 
-The auth tests call `c.Models`, which arrives in Task 5. Until then they will not compile. Add a temporary stub at the bottom of `client.go` and delete it in Task 5:
-
-```go
-// Temporary stub — Task 5 replaces this with the real implementation in models.go.
-func (c *Client) Models(ctx context.Context) ([]ModelInfo, error) {
-	var out []ModelInfo
-	err := c.get(ctx, c.apiBase()+"/models/", nil, &out)
-	return out, err
-}
-```
+The tests reach `c.get` directly through the `probe` helper, so this task needs no public API method and leaves no scaffolding behind.
 
 Run: `go test ./... -v`
 Expected: PASS, all tests from Tasks 1-4.
@@ -2313,7 +2317,6 @@ git commit -m "feat: add client construction, transport, and error mapping"
 
 **Files:**
 - Create: `models.go`, `models_test.go`
-- Modify: `client.go` — delete the temporary `Models` stub from Task 4
 
 **Interfaces:**
 - Consumes: `c.get`, `c.apiBase` (Task 4); `ModelInfo`, `ModelSchema`, `SchemaField` (Task 2); `TemplateOption`, `request` (Task 3).
@@ -2516,9 +2519,7 @@ func TestModelSchemaHitsCorrectPath(t *testing.T) {
 Run: `go test ./... -run TestTemplate -v`
 Expected: FAIL — `c.Template undefined`.
 
-- [ ] **Step 3: Delete the stub and write `models.go`**
-
-Remove the temporary `Models` method from the bottom of `client.go`, then:
+- [ ] **Step 3: Write `models.go`**
 
 ```go
 package turbobulk
@@ -2615,7 +2616,7 @@ Expected: PASS, all tests from Tasks 1-5.
 
 ```bash
 gofmt -l . && go vet ./...
-git add models.go models_test.go client.go
+git add models.go models_test.go
 git commit -m "feat: add Models, ModelSchema, and Template"
 ```
 
@@ -3234,6 +3235,24 @@ func TestLoadPostHooksAreJSONEncoded(t *testing.T) {
 	}
 }
 
+func TestDeletePostHooksAreJSONEncoded(t *testing.T) {
+	srv, c := jobServer(t)
+	path := writeTempData(t, "ids.jsonl", `{"id":1}`+"\n")
+
+	_, err := c.Delete(context.Background(), "dcim.device", path,
+		WithPostHooks(map[string]bool{"fix_counters": false}),
+		WithPollInterval(time.Millisecond),
+	)
+	if err != nil {
+		t.Fatalf("Delete: %v", err)
+	}
+	fields, _, _ := parseMultipart(t, srv.Requests()[0])
+	got := fields["post_hooks"]
+	if len(got) != 1 || !strings.Contains(got[0], `"fix_counters":false`) {
+		t.Errorf("post_hooks = %v, want JSON-encoded on delete too", got)
+	}
+}
+
 func TestLoadDryRunSetsFieldAndLabel(t *testing.T) {
 	srv, c := jobServer(t)
 	path := writeTempData(t, "d.jsonl", "{}\n")
@@ -3388,14 +3407,6 @@ func (c *Client) Load(ctx context.Context, model, dataPath string, opts ...LoadO
 		o.applyLoad(r)
 	}
 
-	if r.postHooks != nil {
-		encoded, err := json.Marshal(r.postHooks)
-		if err != nil {
-			return nil, &ValidationError{Msg: fmt.Sprintf("turbobulk: encoding post_hooks: %v", err)}
-		}
-		r.form.Set("post_hooks", string(encoded))
-	}
-
 	verb := r.form.Get("mode")
 	if r.form.Get("dry_run") == "true" {
 		verb = "dry-run " + verb
@@ -3437,6 +3448,15 @@ func (c *Client) Delete(ctx context.Context, model, dataPath string, opts ...Del
 func (c *Client) submitFileJob(ctx context.Context, endpoint, dataPath string, r *request) (*JobResult, error) {
 	if _, err := os.Stat(dataPath); err != nil {
 		return nil, &ValidationError{Msg: "turbobulk: data file not found: " + dataPath}
+	}
+
+	// Encoded here rather than in the option so Load and Delete share one path.
+	if r.postHooks != nil {
+		encoded, err := json.Marshal(r.postHooks)
+		if err != nil {
+			return nil, &ValidationError{Msg: fmt.Sprintf("turbobulk: encoding post_hooks: %v", err)}
+		}
+		r.form.Set("post_hooks", string(encoded))
 	}
 
 	resp, err := c.postMultipart(ctx, endpoint, r.form, dataPath)
