@@ -1,0 +1,599 @@
+// Package topology generates deterministic spine-leaf GPU datacenter data for
+// the TurboBulk examples.
+//
+// The default configuration describes a fabric of 4,384 devices and roughly
+// 34,816 cables. Raising Pods or NICsPerGPUServer scales it toward the 200,000
+// cables example 06 advertises.
+package topology
+
+import (
+	"fmt"
+	"strconv"
+	"strings"
+)
+
+// Config describes a spine-leaf GPU cluster.
+//
+// It generates deterministic device and cable data for spine-leaf GPU
+// cluster architectures. The topology is designed to represent realistic
+// AI/ML datacenter deployments.
+//
+// Architecture:
+//   - Spine switches: high-radix switches at the top of the fabric.
+//   - Leaf switches: ToR switches connecting to GPU servers.
+//   - GPU servers: high-density GPU compute nodes (like DGX).
+//   - Each GPU server has multiple high-speed NICs.
+//
+// Example topology (default):
+//
+//	8 pods x 4 spines = 32 spine switches
+//	8 pods x 32 leaves = 256 leaf switches
+//	256 leaves x 16 servers = 4,096 GPU servers
+//	4,096 servers x 8 NICs = 32,768 server connections
+//
+// Scaling to ~200K cables:
+//   - Increase pods to 16 or more.
+//   - Or increase NICsPerGPUServer.
+//   - Or add management/console cabling.
+type Config struct {
+	// Pods is the number of pods in the fabric.
+	Pods int
+	// SpinesPerPod is the number of spine switches per pod.
+	SpinesPerPod int
+	// LeavesPerPod is the number of leaf switches per pod.
+	LeavesPerPod int
+	// GPUServersPerLeaf is the number of GPU servers connected to each leaf.
+	GPUServersPerLeaf int
+	// NICsPerGPUServer is the number of fabric NICs on each GPU server.
+	NICsPerGPUServer int
+
+	// SpinePorts is the total number of ports per spine switch.
+	SpinePorts int
+	// LeafPorts is the total number of ports per leaf switch.
+	LeafPorts int
+
+	// Prefix is the naming prefix used for filtering generated objects.
+	Prefix string
+
+	// SpineInterfaceType is the NetBox interface type for spine ports.
+	SpineInterfaceType string
+	// LeafInterfaceType is the NetBox interface type for leaf ports.
+	LeafInterfaceType string
+	// ServerInterfaceType is the NetBox interface type for GPU server NICs.
+	ServerInterfaceType string
+
+	// FabricCableType is the NetBox cable type used for all fabric cables.
+	FabricCableType string
+	// FabricCableStatus is the NetBox cable status used for all fabric cables.
+	FabricCableStatus string
+}
+
+// Default returns the standard topology: 8 pods, 32 spines, 256 leaves, and
+// 4,096 GPU servers.
+func Default() Config {
+	return Config{
+		Pods: 8, SpinesPerPod: 4, LeavesPerPod: 32,
+		GPUServersPerLeaf: 16, NICsPerGPUServer: 8,
+		SpinePorts: 64, LeafPorts: 64,
+		Prefix:              "gpu-dc",
+		SpineInterfaceType:  "400gbase-x-qsfpdd",
+		LeafInterfaceType:   "400gbase-x-qsfpdd",
+		ServerInterfaceType: "400gbase-x-qsfpdd",
+		FabricCableType:     "mmf-om4",
+		FabricCableStatus:   "connected",
+	}
+}
+
+// TotalSpines returns the total number of spine switches.
+func (c Config) TotalSpines() int {
+	return c.Pods * c.SpinesPerPod
+}
+
+// TotalLeaves returns the total number of leaf switches.
+func (c Config) TotalLeaves() int {
+	return c.Pods * c.LeavesPerPod
+}
+
+// TotalGPUServers returns the total number of GPU servers.
+func (c Config) TotalGPUServers() int {
+	return c.TotalLeaves() * c.GPUServersPerLeaf
+}
+
+// TotalDevices returns the total number of devices of every kind.
+func (c Config) TotalDevices() int {
+	return c.TotalSpines() + c.TotalLeaves() + c.TotalGPUServers()
+}
+
+// SpineDownlinks returns the number of downlinks per spine to leaves. All
+// spine ports connect to leaves.
+func (c Config) SpineDownlinks() int {
+	return c.SpinePorts
+}
+
+// LeafUplinks returns the number of uplinks per leaf to spines: two
+// redundant connections to each spine in the pod.
+func (c Config) LeafUplinks() int {
+	return c.SpinesPerPod * 2
+}
+
+// LeafDownlinks returns the number of downlinks per leaf to servers.
+func (c Config) LeafDownlinks() int {
+	return c.LeafPorts - c.LeafUplinks()
+}
+
+// EstimatedCables returns the estimated total cable count: spine-to-leaf
+// cables plus leaf-to-server cables.
+func (c Config) EstimatedCables() int {
+	spineLeaf := c.TotalLeaves() * c.LeafUplinks()
+	leafServer := c.TotalGPUServers() * c.NICsPerGPUServer
+	return spineLeaf + leafServer
+}
+
+// spineName formats the device name for spine s in pod pod.
+func spineName(prefix string, pod, s int) string {
+	return fmt.Sprintf("%s-spine-p%02d-s%02d", prefix, pod, s)
+}
+
+// spineSerial formats the serial number for spine s in pod pod.
+func spineSerial(pod, s int) string {
+	return fmt.Sprintf("SPN-%02d%02d", pod, s)
+}
+
+// leafName formats the device name for leaf l in pod pod.
+func leafName(prefix string, pod, l int) string {
+	return fmt.Sprintf("%s-leaf-p%02d-r%02d", prefix, pod, l)
+}
+
+// leafSerial formats the serial number for leaf l in pod pod.
+func leafSerial(pod, l int) string {
+	return fmt.Sprintf("LF-%02d%02d", pod, l)
+}
+
+// gpuName formats the device name for GPU server g on leaf l in pod pod.
+func gpuName(prefix string, pod, l, g int) string {
+	return fmt.Sprintf("%s-gpu-p%02d-r%02d-u%02d", prefix, pod, l, g)
+}
+
+// gpuSerial formats the serial number for the GPU server with overall index
+// serverNum.
+func gpuSerial(serverNum int) string {
+	return fmt.Sprintf("GPU-%06d", serverNum)
+}
+
+// ifaceName formats the interface name for zero-based port index port.
+func ifaceName(port int) string {
+	return fmt.Sprintf("eth%d", port+1)
+}
+
+// fabricCableLabel formats the label for a spine-to-leaf cable at cableIdx.
+func fabricCableLabel(prefix string, cableIdx int) string {
+	return fmt.Sprintf("%s-fab-%06d", prefix, cableIdx)
+}
+
+// serverCableLabel formats the label for a leaf-to-server cable at cableIdx.
+func serverCableLabel(prefix string, cableIdx int) string {
+	return fmt.Sprintf("%s-srv-%06d", prefix, cableIdx)
+}
+
+// DeviceTypes returns the device type definitions for spine, leaf, and GPU
+// server devices.
+func (c Config) DeviceTypes() []map[string]any {
+	return []map[string]any{
+		{
+			"name":         fmt.Sprintf("%s-spine-64x400g", c.Prefix),
+			"manufacturer": c.Prefix, // Will need to resolve to ID.
+			"model":        "Spine-64x400G",
+			"slug":         fmt.Sprintf("%s-spine-64x400g", c.Prefix),
+			"u_height":     2,
+		},
+		{
+			"name":         fmt.Sprintf("%s-leaf-64x400g", c.Prefix),
+			"manufacturer": c.Prefix,
+			"model":        "Leaf-64x400G",
+			"slug":         fmt.Sprintf("%s-leaf-64x400g", c.Prefix),
+			"u_height":     1,
+		},
+		{
+			"name":         fmt.Sprintf("%s-gpu-8x400g", c.Prefix),
+			"manufacturer": c.Prefix,
+			"model":        "GPU-8x400G",
+			"slug":         fmt.Sprintf("%s-gpu-8x400g", c.Prefix),
+			"u_height":     6, // Typical GPU server height.
+		},
+	}
+}
+
+// DeviceRoles returns the device role definitions for spine, leaf, and GPU
+// server devices.
+func (c Config) DeviceRoles() []map[string]any {
+	return []map[string]any{
+		{
+			"name":  fmt.Sprintf("%s-spine", c.Prefix),
+			"slug":  fmt.Sprintf("%s-spine", c.Prefix),
+			"color": "ff0000", // Red.
+		},
+		{
+			"name":  fmt.Sprintf("%s-leaf", c.Prefix),
+			"slug":  fmt.Sprintf("%s-leaf", c.Prefix),
+			"color": "00ff00", // Green.
+		},
+		{
+			"name":  fmt.Sprintf("%s-gpu-server", c.Prefix),
+			"slug":  fmt.Sprintf("%s-gpu-server", c.Prefix),
+			"color": "0000ff", // Blue.
+		},
+	}
+}
+
+// columnsToAny wraps a column-oriented map's []any values as map[string]any
+// so callers can type-assert individual columns. This copies keys only (not
+// generated data), so map iteration order has no bearing on determinism.
+func columnsToAny(cols map[string][]any) map[string]any {
+	out := make(map[string]any, len(cols))
+	for k, v := range cols {
+		out[k] = v
+	}
+	return out
+}
+
+// Devices generates device records for spines, then leaves, then GPU
+// servers. siteID is the FK to the site; typeIDs and roleIDs map device type
+// and role slugs to their IDs.
+//
+// Returns a column-oriented map suitable for Parquet/JSONL creation; each
+// value holds a []any column and can be recovered with a type assertion.
+func (c Config) Devices(siteID int, typeIDs, roleIDs map[string]int) map[string]any {
+	// FK columns use DB column names with the _id suffix.
+	devices := map[string][]any{
+		"name":           {},
+		"device_type_id": {}, // FK to device type.
+		"role_id":        {}, // FK to device role.
+		"site_id":        {}, // FK to site.
+		"status":         {},
+		"serial":         {},
+	}
+
+	// Spine switches.
+	spineTypeID := typeIDs[fmt.Sprintf("%s-spine-64x400g", c.Prefix)]
+	spineRoleID := roleIDs[fmt.Sprintf("%s-spine", c.Prefix)]
+
+	for pod := range c.Pods {
+		for s := range c.SpinesPerPod {
+			devices["name"] = append(devices["name"], spineName(c.Prefix, pod, s))
+			devices["device_type_id"] = append(devices["device_type_id"], spineTypeID)
+			devices["role_id"] = append(devices["role_id"], spineRoleID)
+			devices["site_id"] = append(devices["site_id"], siteID)
+			devices["status"] = append(devices["status"], "active")
+			devices["serial"] = append(devices["serial"], spineSerial(pod, s))
+		}
+	}
+
+	// Leaf switches.
+	leafTypeID := typeIDs[fmt.Sprintf("%s-leaf-64x400g", c.Prefix)]
+	leafRoleID := roleIDs[fmt.Sprintf("%s-leaf", c.Prefix)]
+
+	for pod := range c.Pods {
+		for l := range c.LeavesPerPod {
+			devices["name"] = append(devices["name"], leafName(c.Prefix, pod, l))
+			devices["device_type_id"] = append(devices["device_type_id"], leafTypeID)
+			devices["role_id"] = append(devices["role_id"], leafRoleID)
+			devices["site_id"] = append(devices["site_id"], siteID)
+			devices["status"] = append(devices["status"], "active")
+			devices["serial"] = append(devices["serial"], leafSerial(pod, l))
+		}
+	}
+
+	// GPU servers.
+	gpuTypeID := typeIDs[fmt.Sprintf("%s-gpu-8x400g", c.Prefix)]
+	gpuRoleID := roleIDs[fmt.Sprintf("%s-gpu-server", c.Prefix)]
+
+	serverNum := 0
+	for pod := range c.Pods {
+		for l := range c.LeavesPerPod {
+			for g := range c.GPUServersPerLeaf {
+				devices["name"] = append(devices["name"], gpuName(c.Prefix, pod, l, g))
+				devices["device_type_id"] = append(devices["device_type_id"], gpuTypeID)
+				devices["role_id"] = append(devices["role_id"], gpuRoleID)
+				devices["site_id"] = append(devices["site_id"], siteID)
+				devices["status"] = append(devices["status"], "active")
+				devices["serial"] = append(devices["serial"], gpuSerial(serverNum))
+				serverNum++
+			}
+		}
+	}
+
+	return columnsToAny(devices)
+}
+
+// Interfaces generates interface records for all devices. deviceIDs maps
+// device name to device ID; a device absent from the map is skipped.
+//
+// Returns a column-oriented map suitable for Parquet/JSONL creation; each
+// value holds a []any column and can be recovered with a type assertion.
+func (c Config) Interfaces(deviceIDs map[string]int) map[string]any {
+	// FK columns use DB column names with the _id suffix.
+	interfaces := map[string][]any{
+		"device_id":   {}, // FK to device.
+		"name":        {},
+		"type":        {},
+		"enabled":     {},
+		"description": {},
+	}
+
+	// Spine interfaces.
+	for pod := range c.Pods {
+		for s := range c.SpinesPerPod {
+			deviceName := spineName(c.Prefix, pod, s)
+			deviceID, ok := deviceIDs[deviceName]
+			if !ok {
+				continue
+			}
+
+			for port := range c.SpinePorts {
+				interfaces["device_id"] = append(interfaces["device_id"], deviceID)
+				interfaces["name"] = append(interfaces["name"], ifaceName(port))
+				interfaces["type"] = append(interfaces["type"], c.SpineInterfaceType)
+				interfaces["enabled"] = append(interfaces["enabled"], true)
+				interfaces["description"] = append(interfaces["description"], fmt.Sprintf("Spine port %d", port+1))
+			}
+		}
+	}
+
+	// Leaf interfaces.
+	for pod := range c.Pods {
+		for l := range c.LeavesPerPod {
+			deviceName := leafName(c.Prefix, pod, l)
+			deviceID, ok := deviceIDs[deviceName]
+			if !ok {
+				continue
+			}
+
+			for port := range c.LeafPorts {
+				var desc string
+				if port < c.LeafUplinks() {
+					desc = fmt.Sprintf("Uplink to spine %d", port+1)
+				} else {
+					desc = fmt.Sprintf("Downlink to server %d", port-c.LeafUplinks()+1)
+				}
+
+				interfaces["device_id"] = append(interfaces["device_id"], deviceID)
+				interfaces["name"] = append(interfaces["name"], ifaceName(port))
+				interfaces["type"] = append(interfaces["type"], c.LeafInterfaceType)
+				interfaces["enabled"] = append(interfaces["enabled"], true)
+				interfaces["description"] = append(interfaces["description"], desc)
+			}
+		}
+	}
+
+	// GPU server interfaces.
+	for pod := range c.Pods {
+		for l := range c.LeavesPerPod {
+			for g := range c.GPUServersPerLeaf {
+				deviceName := gpuName(c.Prefix, pod, l, g)
+				deviceID, ok := deviceIDs[deviceName]
+				if !ok {
+					continue
+				}
+
+				for nic := range c.NICsPerGPUServer {
+					interfaces["device_id"] = append(interfaces["device_id"], deviceID)
+					interfaces["name"] = append(interfaces["name"], ifaceName(nic))
+					interfaces["type"] = append(interfaces["type"], c.ServerInterfaceType)
+					interfaces["enabled"] = append(interfaces["enabled"], true)
+					interfaces["description"] = append(interfaces["description"], fmt.Sprintf("Fabric NIC %d", nic+1))
+				}
+			}
+		}
+	}
+
+	return columnsToAny(interfaces)
+}
+
+// terminationStage holds one pending cable termination pair: the cable
+// label and the "deviceName:interfaceName" keys of its two ends.
+type terminationStage struct {
+	label string
+	aKey  string
+	bKey  string
+}
+
+// Cables generates cable and cable termination records.
+//
+// interfaceIDs maps "device_name:interface_name" to interface ID.
+// terminationTypeID is the ContentType ID for dcim.interface.
+//
+// Returns column-oriented maps for cables and terminations, suitable for
+// Parquet/JSONL creation; each value holds a []any column and can be
+// recovered with a type assertion.
+func (c Config) Cables(interfaceIDs map[string]int, terminationTypeID int) (cables, terminations map[string]any) {
+	cablesCol := map[string][]any{
+		"type":   {},
+		"status": {},
+		"label":  {},
+		"color":  {},
+	}
+
+	// We'll store termination info indexed by cable label. After loading
+	// cables, we'll update with cable IDs.
+	var terminationStaging []terminationStage
+
+	cableIdx := 0
+
+	// Spine-to-leaf cables. Each leaf connects to all spines in its pod
+	// with redundant links.
+	for pod := range c.Pods {
+		for l := range c.LeavesPerPod {
+			lfName := leafName(c.Prefix, pod, l)
+			uplinkPort := 1
+
+			for s := range c.SpinesPerPod {
+				spName := spineName(c.Prefix, pod, s)
+
+				// 2 redundant connections per spine.
+				for redundant := range 2 {
+					// Find the next available port on the leaf.
+					leafIface := fmt.Sprintf("%s:eth%d", lfName, uplinkPort)
+					// Distribute across spine ports.
+					spinePort := (l*2+redundant)%c.SpinePorts + 1
+					spineIface := fmt.Sprintf("%s:eth%d", spName, spinePort)
+
+					label := fabricCableLabel(c.Prefix, cableIdx)
+					cablesCol["type"] = append(cablesCol["type"], c.FabricCableType)
+					cablesCol["status"] = append(cablesCol["status"], c.FabricCableStatus)
+					cablesCol["label"] = append(cablesCol["label"], label)
+					cablesCol["color"] = append(cablesCol["color"], "00ff00") // Green for fabric.
+
+					terminationStaging = append(terminationStaging, terminationStage{label, leafIface, spineIface})
+					cableIdx++
+					uplinkPort++
+				}
+			}
+		}
+	}
+
+	// Leaf-to-server cables.
+	for pod := range c.Pods {
+		for l := range c.LeavesPerPod {
+			lfName := leafName(c.Prefix, pod, l)
+			// Start from after uplinks.
+			downlinkPort := c.LeafUplinks() + 1
+
+			for g := range c.GPUServersPerLeaf {
+				gName := gpuName(c.Prefix, pod, l, g)
+
+				for nic := range c.NICsPerGPUServer {
+					leafIface := fmt.Sprintf("%s:eth%d", lfName, downlinkPort)
+					gpuIface := fmt.Sprintf("%s:eth%d", gName, nic+1)
+
+					label := serverCableLabel(c.Prefix, cableIdx)
+					cablesCol["type"] = append(cablesCol["type"], c.FabricCableType)
+					cablesCol["status"] = append(cablesCol["status"], c.FabricCableStatus)
+					cablesCol["label"] = append(cablesCol["label"], label)
+					cablesCol["color"] = append(cablesCol["color"], "0000ff") // Blue for server.
+
+					terminationStaging = append(terminationStaging, terminationStage{label, leafIface, gpuIface})
+					cableIdx++
+					downlinkPort++
+				}
+			}
+		}
+	}
+
+	// Build termination data using interfaceIDs. FK columns use DB column
+	// names with the _id suffix.
+	terminationsCol := map[string][]any{
+		"cable_id":            {}, // Will be populated after cable load.
+		"cable_end":           {},
+		"termination_type_id": {}, // FK to ContentType.
+		"termination_id":      {}, // ID of the terminated object.
+		"_label":              {}, // Temp field to match with cables.
+	}
+
+	for _, stage := range terminationStaging {
+		aID, aOK := interfaceIDs[stage.aKey]
+		bID, bOK := interfaceIDs[stage.bKey]
+
+		if !aOK || !bOK {
+			continue
+		}
+
+		// A-side.
+		terminationsCol["cable_id"] = append(terminationsCol["cable_id"], 0) // Placeholder.
+		terminationsCol["cable_end"] = append(terminationsCol["cable_end"], "A")
+		terminationsCol["termination_type_id"] = append(terminationsCol["termination_type_id"], terminationTypeID)
+		terminationsCol["termination_id"] = append(terminationsCol["termination_id"], aID)
+		terminationsCol["_label"] = append(terminationsCol["_label"], stage.label)
+
+		// B-side.
+		terminationsCol["cable_id"] = append(terminationsCol["cable_id"], 0) // Placeholder.
+		terminationsCol["cable_end"] = append(terminationsCol["cable_end"], "B")
+		terminationsCol["termination_type_id"] = append(terminationsCol["termination_type_id"], terminationTypeID)
+		terminationsCol["termination_id"] = append(terminationsCol["termination_id"], bID)
+		terminationsCol["_label"] = append(terminationsCol["_label"], stage.label)
+	}
+
+	return columnsToAny(cablesCol), columnsToAny(terminationsCol)
+}
+
+// UpdateTerminationsWithCableIDs updates termination records with actual
+// cable IDs.
+//
+// Call this after loading cables and exporting to get their IDs.
+// terminations holds termination data with a "_label" column; labelToID
+// maps cable label to cable ID. Rows whose label has no ID are dropped, and
+// the returned map has no "_label" column.
+func UpdateTerminationsWithCableIDs(terminations map[string][]any, labelToID map[string]int) map[string][]any {
+	updated := map[string][]any{
+		"cable_id":            {}, // FK uses DB column name with the _id suffix.
+		"cable_end":           {},
+		"termination_type_id": {}, // FK to ContentType.
+		"termination_id":      {},
+	}
+
+	labels := terminations["_label"]
+	for i, labelAny := range labels {
+		label, _ := labelAny.(string)
+		cableID, ok := labelToID[label]
+		if !ok {
+			continue
+		}
+
+		updated["cable_id"] = append(updated["cable_id"], cableID)
+		updated["cable_end"] = append(updated["cable_end"], terminations["cable_end"][i])
+		updated["termination_type_id"] = append(updated["termination_type_id"], terminations["termination_type_id"][i])
+		updated["termination_id"] = append(updated["termination_id"], terminations["termination_id"][i])
+	}
+
+	return updated
+}
+
+// comma formats n with thousands separators, e.g. 34816 -> "34,816". Go's
+// fmt package has no equivalent to Python's "{:,}" verb.
+func comma(n int) string {
+	neg := n < 0
+	if neg {
+		n = -n
+	}
+	s := strconv.Itoa(n)
+
+	var parts []string
+	for len(s) > 3 {
+		parts = append([]string{s[len(s)-3:]}, parts...)
+		s = s[:len(s)-3]
+	}
+	parts = append([]string{s}, parts...)
+
+	result := strings.Join(parts, ",")
+	if neg {
+		result = "-" + result
+	}
+	return result
+}
+
+// Summary returns a human-readable topology summary string.
+func (c Config) Summary() string {
+	sep := strings.Repeat("=", 50)
+	return fmt.Sprintf(`
+GPU Datacenter Topology: %s
+%s
+Pods:                %d
+Spine switches:      %d (%d per pod)
+Leaf switches:       %d (%d per pod)
+GPU servers:         %d (%d per leaf)
+NICs per server:     %d
+%s
+Total devices:       %s
+Estimated cables:    %s
+`,
+		c.Prefix,
+		sep,
+		c.Pods,
+		c.TotalSpines(), c.SpinesPerPod,
+		c.TotalLeaves(), c.LeavesPerPod,
+		c.TotalGPUServers(), c.GPUServersPerLeaf,
+		c.NICsPerGPUServer,
+		sep,
+		comma(c.TotalDevices()),
+		comma(c.EstimatedCables()),
+	)
+}
