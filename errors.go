@@ -1,0 +1,109 @@
+package turbobulk
+
+import (
+	"errors"
+	"fmt"
+	"strings"
+)
+
+// ErrTurboBulk is the sentinel that every error produced by this package
+// unwraps to. It is the equivalent of the Python client's TurboBulkError base
+// class: errors.Is(err, ErrTurboBulk) matches any client error, while errors.As
+// reaches a specific type.
+var ErrTurboBulk = errors.New("turbobulk")
+
+// AuthError reports an authentication or authorization failure (HTTP 401/403).
+// Hint carries the v2-token format guidance when the configured token does not
+// look like a v2 token.
+type AuthError struct {
+	StatusCode int
+	Detail     string
+	Hint       string
+}
+
+// Error implements the error interface for AuthError.
+func (e *AuthError) Error() string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "%d Authentication failed", e.StatusCode)
+	if e.Detail != "" {
+		fmt.Fprintf(&b, ": %s", e.Detail)
+	}
+	if e.Hint != "" {
+		fmt.Fprintf(&b, "\n\n%s", e.Hint)
+	}
+	return b.String()
+}
+
+// Unwrap reports ErrTurboBulk so errors.Is matches the package sentinel.
+func (e *AuthError) Unwrap() error { return ErrTurboBulk }
+
+// JobFailedError reports a bulk job that finished in the errored or failed
+// state. Result holds the full job status response.
+type JobFailedError struct {
+	Msg    string
+	Result *JobResult
+}
+
+// Error implements the error interface for JobFailedError.
+func (e *JobFailedError) Error() string { return e.Msg }
+
+// Unwrap reports ErrTurboBulk so errors.Is matches the package sentinel.
+func (e *JobFailedError) Unwrap() error { return ErrTurboBulk }
+
+// ValidationError reports a dry-run or pre-validation failure. Errors holds the
+// server's error entries, whose element shape the API does not specify.
+type ValidationError struct {
+	Msg    string
+	Errors []any
+}
+
+// Error implements the error interface for ValidationError.
+func (e *ValidationError) Error() string { return e.Msg }
+
+// Unwrap reports ErrTurboBulk so errors.Is matches the package sentinel.
+func (e *ValidationError) Unwrap() error { return ErrTurboBulk }
+
+// ConnectionError reports a transport-level failure. Op names the operation
+// that failed and Err is the underlying error, which stays reachable through
+// errors.Is and errors.As.
+type ConnectionError struct {
+	Op  string
+	Err error
+}
+
+// Error implements the error interface for ConnectionError.
+func (e *ConnectionError) Error() string {
+	return fmt.Sprintf("turbobulk: %s: %v", e.Op, e.Err)
+}
+
+// Unwrap reports both ErrTurboBulk and the wrapped transport error, so
+// errors.Is matches the package sentinel and errors such as
+// context.DeadlineExceeded alike.
+func (e *ConnectionError) Unwrap() []error { return []error{ErrTurboBulk, e.Err} }
+
+// HTTPError reports a non-2xx response that is not an authentication failure.
+type HTTPError struct {
+	StatusCode int
+	Status     string
+	Body       []byte
+}
+
+// Error implements the error interface for HTTPError.
+func (e *HTTPError) Error() string {
+	if len(e.Body) == 0 {
+		return fmt.Sprintf("turbobulk: HTTP %s", e.Status)
+	}
+	return fmt.Sprintf("turbobulk: HTTP %s: %s", e.Status, truncate(string(e.Body), 512))
+}
+
+// Unwrap reports ErrTurboBulk so errors.Is matches the package sentinel.
+func (e *HTTPError) Unwrap() error { return ErrTurboBulk }
+
+// truncate returns s unchanged if it is at most n bytes long, otherwise the
+// first n bytes followed by an ellipsis.
+func truncate(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	return s[:n] + "..."
+}
