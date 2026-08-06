@@ -77,7 +77,11 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	fmt.Printf("Inserted %d sites\n", res.Data.RowsInserted)
+	// Data is populated on success, but check anyway: which fields (and
+	// whether Data itself is set) depends on the operation.
+	if res.Data != nil {
+		fmt.Printf("Inserted %d sites\n", res.Data.RowsInserted)
+	}
 }
 ```
 
@@ -104,12 +108,15 @@ res, err := c.Validate(ctx, "dcim.site", "sites.jsonl.gz")
 if err != nil {
 	log.Fatal(err)
 }
-if res.Data.Valid {
+switch {
+case res.Data == nil:
+	fmt.Println("No validation data returned")
+case res.Data.Valid:
 	fmt.Println("Validation passed")
 	if _, err := c.Load(ctx, "dcim.site", "sites.jsonl.gz"); err != nil {
 		log.Fatal(err)
 	}
-} else {
+default:
 	fmt.Println("Errors:", res.Data.Errors)
 }
 ```
@@ -287,12 +294,12 @@ The [examples directory](examples/) contains progressive tutorials:
 | `03-export-transform` | ETL workflow |
 | `04-interface-bulk` | Bulk interface creation |
 | `05-cable-connections` | Cable terminations |
-| `06-gpu-datacenter-cabling` | Large-scale cabling (200K cables) |
+| `06-gpu-datacenter-cabling` | Large-scale cabling (~35K-200K cables) |
 | `07-post-hooks` | Post-operation hooks |
 | `08-branching-workflow` | NetBox Branching integration |
 | `09-cached-exports` | Export caching strategies |
 | `10-validation-best-practices` | Validation patterns |
-| `11-event-streams` | Server-sent events for job progress |
+| `11-event-streams` | Event dispatch (`dispatch_events`) for webhooks and event rules |
 | `12-format-comparison` | JSONL vs Parquet performance |
 
 ## When to Use TurboBulk
