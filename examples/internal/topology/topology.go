@@ -106,6 +106,10 @@ func (c Config) TotalDevices() int {
 
 // SpineDownlinks returns the number of downlinks per spine to leaves. All
 // spine ports connect to leaves.
+//
+// Informational only: it mirrors the Python source's property but is not
+// consulted by Devices, Interfaces, or Cables, which recompute port ranges
+// inline.
 func (c Config) SpineDownlinks() int {
 	return c.SpinePorts
 }
@@ -117,6 +121,10 @@ func (c Config) LeafUplinks() int {
 }
 
 // LeafDownlinks returns the number of downlinks per leaf to servers.
+//
+// Informational only: it mirrors the Python source's property but is not
+// consulted by Devices, Interfaces, or Cables, which recompute port ranges
+// inline.
 func (c Config) LeafDownlinks() int {
 	return c.LeafPorts - c.LeafUplinks()
 }
@@ -225,24 +233,14 @@ func (c Config) DeviceRoles() []map[string]any {
 	}
 }
 
-// columnsToAny wraps a column-oriented map's []any values as map[string]any
-// so callers can type-assert individual columns. This copies keys only (not
-// generated data), so map iteration order has no bearing on determinism.
-func columnsToAny(cols map[string][]any) map[string]any {
-	out := make(map[string]any, len(cols))
-	for k, v := range cols {
-		out[k] = v
-	}
-	return out
-}
-
 // Devices generates device records for spines, then leaves, then GPU
 // servers. siteID is the FK to the site; typeIDs and roleIDs map device type
 // and role slugs to their IDs.
 //
-// Returns a column-oriented map suitable for Parquet/JSONL creation; each
-// value holds a []any column and can be recovered with a type assertion.
-func (c Config) Devices(siteID int, typeIDs, roleIDs map[string]int) map[string]any {
+// Returns a column-oriented map (column name to column values), matching
+// the Python source's Dict[str, List[Any]] shape and the input
+// parquetutil.Create expects.
+func (c Config) Devices(siteID int, typeIDs, roleIDs map[string]int) map[string][]any {
 	// FK columns use DB column names with the _id suffix.
 	devices := map[string][]any{
 		"name":           {},
@@ -302,15 +300,16 @@ func (c Config) Devices(siteID int, typeIDs, roleIDs map[string]int) map[string]
 		}
 	}
 
-	return columnsToAny(devices)
+	return devices
 }
 
 // Interfaces generates interface records for all devices. deviceIDs maps
 // device name to device ID; a device absent from the map is skipped.
 //
-// Returns a column-oriented map suitable for Parquet/JSONL creation; each
-// value holds a []any column and can be recovered with a type assertion.
-func (c Config) Interfaces(deviceIDs map[string]int) map[string]any {
+// Returns a column-oriented map (column name to column values), matching
+// the Python source's Dict[str, List[Any]] shape and the input
+// parquetutil.Create expects.
+func (c Config) Interfaces(deviceIDs map[string]int) map[string][]any {
 	// FK columns use DB column names with the _id suffix.
 	interfaces := map[string][]any{
 		"device_id":   {}, // FK to device.
@@ -386,7 +385,7 @@ func (c Config) Interfaces(deviceIDs map[string]int) map[string]any {
 		}
 	}
 
-	return columnsToAny(interfaces)
+	return interfaces
 }
 
 // terminationStage holds one pending cable termination pair: the cable
@@ -402,11 +401,12 @@ type terminationStage struct {
 // interfaceIDs maps "device_name:interface_name" to interface ID.
 // terminationTypeID is the ContentType ID for dcim.interface.
 //
-// Returns column-oriented maps for cables and terminations, suitable for
-// Parquet/JSONL creation; each value holds a []any column and can be
-// recovered with a type assertion.
-func (c Config) Cables(interfaceIDs map[string]int, terminationTypeID int) (cables, terminations map[string]any) {
-	cablesCol := map[string][]any{
+// Returns column-oriented maps for cables and terminations (column name to
+// column values), matching the Python source's Dict[str, List[Any]] shape.
+// terminations is returned as map[string][]any specifically so it chains
+// directly into UpdateTerminationsWithCableIDs without conversion.
+func (c Config) Cables(interfaceIDs map[string]int, terminationTypeID int) (cables, terminations map[string][]any) {
+	cables = map[string][]any{
 		"type":   {},
 		"status": {},
 		"label":  {},
@@ -433,15 +433,19 @@ func (c Config) Cables(interfaceIDs map[string]int, terminationTypeID int) (cabl
 				for redundant := range 2 {
 					// Find the next available port on the leaf.
 					leafIface := fmt.Sprintf("%s:eth%d", lfName, uplinkPort)
-					// Distribute across spine ports.
+					// Distribute across spine ports. This is faithful to the
+					// Python source: the formula does not depend on s (the
+					// spine index), so every spine in the pod maps to the
+					// same pair of candidate spine-side port numbers for a
+					// given leaf. That is not a transcription oversight.
 					spinePort := (l*2+redundant)%c.SpinePorts + 1
 					spineIface := fmt.Sprintf("%s:eth%d", spName, spinePort)
 
 					label := fabricCableLabel(c.Prefix, cableIdx)
-					cablesCol["type"] = append(cablesCol["type"], c.FabricCableType)
-					cablesCol["status"] = append(cablesCol["status"], c.FabricCableStatus)
-					cablesCol["label"] = append(cablesCol["label"], label)
-					cablesCol["color"] = append(cablesCol["color"], "00ff00") // Green for fabric.
+					cables["type"] = append(cables["type"], c.FabricCableType)
+					cables["status"] = append(cables["status"], c.FabricCableStatus)
+					cables["label"] = append(cables["label"], label)
+					cables["color"] = append(cables["color"], "00ff00") // Green for fabric.
 
 					terminationStaging = append(terminationStaging, terminationStage{label, leafIface, spineIface})
 					cableIdx++
@@ -466,10 +470,10 @@ func (c Config) Cables(interfaceIDs map[string]int, terminationTypeID int) (cabl
 					gpuIface := fmt.Sprintf("%s:eth%d", gName, nic+1)
 
 					label := serverCableLabel(c.Prefix, cableIdx)
-					cablesCol["type"] = append(cablesCol["type"], c.FabricCableType)
-					cablesCol["status"] = append(cablesCol["status"], c.FabricCableStatus)
-					cablesCol["label"] = append(cablesCol["label"], label)
-					cablesCol["color"] = append(cablesCol["color"], "0000ff") // Blue for server.
+					cables["type"] = append(cables["type"], c.FabricCableType)
+					cables["status"] = append(cables["status"], c.FabricCableStatus)
+					cables["label"] = append(cables["label"], label)
+					cables["color"] = append(cables["color"], "0000ff") // Blue for server.
 
 					terminationStaging = append(terminationStaging, terminationStage{label, leafIface, gpuIface})
 					cableIdx++
@@ -481,7 +485,7 @@ func (c Config) Cables(interfaceIDs map[string]int, terminationTypeID int) (cabl
 
 	// Build termination data using interfaceIDs. FK columns use DB column
 	// names with the _id suffix.
-	terminationsCol := map[string][]any{
+	terminations = map[string][]any{
 		"cable_id":            {}, // Will be populated after cable load.
 		"cable_end":           {},
 		"termination_type_id": {}, // FK to ContentType.
@@ -498,21 +502,21 @@ func (c Config) Cables(interfaceIDs map[string]int, terminationTypeID int) (cabl
 		}
 
 		// A-side.
-		terminationsCol["cable_id"] = append(terminationsCol["cable_id"], 0) // Placeholder.
-		terminationsCol["cable_end"] = append(terminationsCol["cable_end"], "A")
-		terminationsCol["termination_type_id"] = append(terminationsCol["termination_type_id"], terminationTypeID)
-		terminationsCol["termination_id"] = append(terminationsCol["termination_id"], aID)
-		terminationsCol["_label"] = append(terminationsCol["_label"], stage.label)
+		terminations["cable_id"] = append(terminations["cable_id"], 0) // Placeholder.
+		terminations["cable_end"] = append(terminations["cable_end"], "A")
+		terminations["termination_type_id"] = append(terminations["termination_type_id"], terminationTypeID)
+		terminations["termination_id"] = append(terminations["termination_id"], aID)
+		terminations["_label"] = append(terminations["_label"], stage.label)
 
 		// B-side.
-		terminationsCol["cable_id"] = append(terminationsCol["cable_id"], 0) // Placeholder.
-		terminationsCol["cable_end"] = append(terminationsCol["cable_end"], "B")
-		terminationsCol["termination_type_id"] = append(terminationsCol["termination_type_id"], terminationTypeID)
-		terminationsCol["termination_id"] = append(terminationsCol["termination_id"], bID)
-		terminationsCol["_label"] = append(terminationsCol["_label"], stage.label)
+		terminations["cable_id"] = append(terminations["cable_id"], 0) // Placeholder.
+		terminations["cable_end"] = append(terminations["cable_end"], "B")
+		terminations["termination_type_id"] = append(terminations["termination_type_id"], terminationTypeID)
+		terminations["termination_id"] = append(terminations["termination_id"], bID)
+		terminations["_label"] = append(terminations["_label"], stage.label)
 	}
 
-	return columnsToAny(cablesCol), columnsToAny(terminationsCol)
+	return cables, terminations
 }
 
 // UpdateTerminationsWithCableIDs updates termination records with actual

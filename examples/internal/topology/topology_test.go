@@ -54,7 +54,7 @@ func TestDeviceNamesAndCounts(t *testing.T) {
 		"gpu-dc-gpu-server": 22,
 	})
 
-	names, _ := devs["name"].([]any)
+	names := devs["name"]
 	// 2*2 spines + 2*2 leaves + 4 leaves * 2 servers = 4 + 4 + 8 = 16
 	if len(names) != 16 {
 		t.Fatalf("generated %d devices, want 16", len(names))
@@ -72,7 +72,7 @@ func TestDeviceNamesAndCounts(t *testing.T) {
 		t.Errorf("devices[8] = %v, want gpu-dc-gpu-p00-r00-u00", names[8])
 	}
 
-	serials, _ := devs["serial"].([]any)
+	serials := devs["serial"]
 	if serials[0] != "SPN-0000" {
 		t.Errorf("spine serial = %v, want SPN-0000", serials[0])
 	}
@@ -92,7 +92,7 @@ func TestDeviceNamesAndCounts(t *testing.T) {
 			t.Errorf("devices missing FK column %q", col)
 		}
 	}
-	siteIDs, _ := devs["site_id"].([]any)
+	siteIDs := devs["site_id"]
 	if siteIDs[0] != 1 {
 		t.Errorf("site_id = %v, want 1", siteIDs[0])
 	}
@@ -124,7 +124,7 @@ func TestInterfaceGeneration(t *testing.T) {
 	}
 
 	ifaces := c.Interfaces(devIDs)
-	names, _ := ifaces["name"].([]any)
+	names := ifaces["name"]
 	// 4 spines*8 + 4 leaves*8 + 8 servers*2 = 32 + 32 + 16 = 80
 	if len(names) != 80 {
 		t.Fatalf("generated %d interfaces, want 80", len(names))
@@ -133,7 +133,7 @@ func TestInterfaceGeneration(t *testing.T) {
 		t.Errorf("first interface = %v, want eth1", names[0])
 	}
 
-	descs, _ := ifaces["description"].([]any)
+	descs := ifaces["description"]
 	if descs[0] != "Spine port 1" {
 		t.Errorf("spine desc = %v, want \"Spine port 1\"", descs[0])
 	}
@@ -158,7 +158,7 @@ func TestInterfacesSkipUnknownDevices(t *testing.T) {
 	c := smallConfig()
 	// An empty device map means every lookup misses.
 	ifaces := c.Interfaces(map[string]int{})
-	names, _ := ifaces["name"].([]any)
+	names := ifaces["name"]
 	if len(names) != 0 {
 		t.Errorf("generated %d interfaces for unknown devices, want 0", len(names))
 	}
@@ -190,7 +190,7 @@ func TestCableGenerationCountsAndLabels(t *testing.T) {
 
 	cables, terms := c.Cables(ifaceIDs, 42)
 
-	labels, _ := cables["label"].([]any)
+	labels := cables["label"]
 	// Spine-leaf: 4 leaves * LeafUplinks(4) = 16.
 	// Leaf-server: 8 servers * 2 NICs = 16. Total 32.
 	if len(labels) != 32 {
@@ -207,7 +207,7 @@ func TestCableGenerationCountsAndLabels(t *testing.T) {
 		t.Errorf("labels[16] = %v, want gpu-dc-srv-000016 (shared counter)", labels[16])
 	}
 
-	colors, _ := cables["color"].([]any)
+	colors := cables["color"]
 	if colors[0] != "00ff00" {
 		t.Errorf("fabric color = %v, want 00ff00", colors[0])
 	}
@@ -216,7 +216,7 @@ func TestCableGenerationCountsAndLabels(t *testing.T) {
 	}
 
 	// Two terminations per cable.
-	ends, _ := terms["cable_end"].([]any)
+	ends := terms["cable_end"]
 	if len(ends) != 64 {
 		t.Fatalf("generated %d terminations, want 64", len(ends))
 	}
@@ -224,11 +224,11 @@ func TestCableGenerationCountsAndLabels(t *testing.T) {
 		t.Errorf("termination ends = %v, %v; want A then B", ends[0], ends[1])
 	}
 
-	ctIDs, _ := terms["termination_type_id"].([]any)
+	ctIDs := terms["termination_type_id"]
 	if ctIDs[0] != 42 {
 		t.Errorf("termination_type_id = %v, want the ContentType ID 42", ctIDs[0])
 	}
-	cableIDs, _ := terms["cable_id"].([]any)
+	cableIDs := terms["cable_id"]
 	if cableIDs[0] != 0 {
 		t.Errorf("cable_id = %v, want the 0 placeholder", cableIDs[0])
 	}
@@ -239,11 +239,11 @@ func TestCablesSkipPairsWithMissingInterfaces(t *testing.T) {
 	// No interfaces at all, so every pair is skipped.
 	cables, terms := c.Cables(map[string]int{}, 42)
 
-	labels, _ := cables["label"].([]any)
+	labels := cables["label"]
 	if len(labels) != 32 {
 		t.Errorf("cables = %d, want 32 (cables are still generated)", len(labels))
 	}
-	ends, _ := terms["cable_end"].([]any)
+	ends := terms["cable_end"]
 	if len(ends) != 0 {
 		t.Errorf("terminations = %d, want 0 when interfaces are unknown", len(ends))
 	}
@@ -272,6 +272,58 @@ func TestUpdateTerminationsWithCableIDs(t *testing.T) {
 	}
 	if got["termination_id"][1] != 2 {
 		t.Errorf("termination_id = %v, want the original values preserved", got["termination_id"])
+	}
+}
+
+// TestCablesChainIntoUpdateTerminations pins the workflow that broke once
+// before: Cables's terminations output must be directly usable, with no
+// conversion, as UpdateTerminationsWithCableIDs's input. Both must agree on
+// map[string][]any.
+func TestCablesChainIntoUpdateTerminations(t *testing.T) {
+	c := smallConfig()
+
+	ifaceIDs := map[string]int{}
+	id := 2000
+	add := func(dev string, ports int) {
+		for p := 1; p <= ports; p++ {
+			ifaceIDs[dev+":eth"+strconv.Itoa(p)] = id
+			id++
+		}
+	}
+	for pod := range c.Pods {
+		for s := range c.SpinesPerPod {
+			add(spineName(c.Prefix, pod, s), c.SpinePorts)
+		}
+		for l := range c.LeavesPerPod {
+			add(leafName(c.Prefix, pod, l), c.LeafPorts)
+			for g := range c.GPUServersPerLeaf {
+				add(gpuName(c.Prefix, pod, l, g), c.NICsPerGPUServer)
+			}
+		}
+	}
+
+	cables, terms := c.Cables(ifaceIDs, 42)
+
+	// Build a label -> cable ID map, as if cables had just been loaded and
+	// their generated IDs read back.
+	labelToID := map[string]int{}
+	for i, label := range cables["label"] {
+		labelToID[label.(string)] = 9000 + i
+	}
+
+	// No conversion between Cables's output and this call: both are
+	// map[string][]any.
+	updated := UpdateTerminationsWithCableIDs(terms, labelToID)
+
+	if len(updated["cable_id"]) != len(terms["cable_end"]) {
+		t.Fatalf("kept %d rows, want all %d terminations", len(updated["cable_id"]), len(terms["cable_end"]))
+	}
+	if _, ok := updated["_label"]; ok {
+		t.Error("_label must be dropped from the chained result")
+	}
+	firstLabel := cables["label"][0].(string)
+	if updated["cable_id"][0] != labelToID[firstLabel] {
+		t.Errorf("cable_id[0] = %v, want %v", updated["cable_id"][0], labelToID[firstLabel])
 	}
 }
 
