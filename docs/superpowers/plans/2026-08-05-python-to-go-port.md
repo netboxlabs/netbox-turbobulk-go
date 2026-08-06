@@ -5420,7 +5420,7 @@ func TestDeviceNamesAndCounts(t *testing.T) {
 		"gpu-dc-gpu-server": 22,
 	})
 
-	names, _ := devs["name"].([]any)
+	names := devs["name"]
 	// 2*2 spines + 2*2 leaves + 4 leaves * 2 servers = 4 + 4 + 8 = 16
 	if len(names) != 16 {
 		t.Fatalf("generated %d devices, want 16", len(names))
@@ -5438,7 +5438,7 @@ func TestDeviceNamesAndCounts(t *testing.T) {
 		t.Errorf("devices[8] = %v, want gpu-dc-gpu-p00-r00-u00", names[8])
 	}
 
-	serials, _ := devs["serial"].([]any)
+	serials := devs["serial"]
 	if serials[0] != "SPN-0000" {
 		t.Errorf("spine serial = %v, want SPN-0000", serials[0])
 	}
@@ -5458,7 +5458,7 @@ func TestDeviceNamesAndCounts(t *testing.T) {
 			t.Errorf("devices missing FK column %q", col)
 		}
 	}
-	siteIDs, _ := devs["site_id"].([]any)
+	siteIDs := devs["site_id"]
 	if siteIDs[0] != 1 {
 		t.Errorf("site_id = %v, want 1", siteIDs[0])
 	}
@@ -5490,7 +5490,7 @@ func TestInterfaceGeneration(t *testing.T) {
 	}
 
 	ifaces := c.Interfaces(devIDs)
-	names, _ := ifaces["name"].([]any)
+	names := ifaces["name"]
 	// 4 spines*8 + 4 leaves*8 + 8 servers*2 = 32 + 32 + 16 = 80
 	if len(names) != 80 {
 		t.Fatalf("generated %d interfaces, want 80", len(names))
@@ -5499,7 +5499,7 @@ func TestInterfaceGeneration(t *testing.T) {
 		t.Errorf("first interface = %v, want eth1", names[0])
 	}
 
-	descs, _ := ifaces["description"].([]any)
+	descs := ifaces["description"]
 	if descs[0] != "Spine port 1" {
 		t.Errorf("spine desc = %v, want \"Spine port 1\"", descs[0])
 	}
@@ -5524,7 +5524,7 @@ func TestInterfacesSkipUnknownDevices(t *testing.T) {
 	c := smallConfig()
 	// An empty device map means every lookup misses.
 	ifaces := c.Interfaces(map[string]int{})
-	names, _ := ifaces["name"].([]any)
+	names := ifaces["name"]
 	if len(names) != 0 {
 		t.Errorf("generated %d interfaces for unknown devices, want 0", len(names))
 	}
@@ -5556,7 +5556,7 @@ func TestCableGenerationCountsAndLabels(t *testing.T) {
 
 	cables, terms := c.Cables(ifaceIDs, 42)
 
-	labels, _ := cables["label"].([]any)
+	labels := cables["label"]
 	// Spine-leaf: 4 leaves * LeafUplinks(4) = 16.
 	// Leaf-server: 8 servers * 2 NICs = 16. Total 32.
 	if len(labels) != 32 {
@@ -5573,7 +5573,7 @@ func TestCableGenerationCountsAndLabels(t *testing.T) {
 		t.Errorf("labels[16] = %v, want gpu-dc-srv-000016 (shared counter)", labels[16])
 	}
 
-	colors, _ := cables["color"].([]any)
+	colors := cables["color"]
 	if colors[0] != "00ff00" {
 		t.Errorf("fabric color = %v, want 00ff00", colors[0])
 	}
@@ -5582,7 +5582,7 @@ func TestCableGenerationCountsAndLabels(t *testing.T) {
 	}
 
 	// Two terminations per cable.
-	ends, _ := terms["cable_end"].([]any)
+	ends := terms["cable_end"]
 	if len(ends) != 64 {
 		t.Fatalf("generated %d terminations, want 64", len(ends))
 	}
@@ -5590,11 +5590,11 @@ func TestCableGenerationCountsAndLabels(t *testing.T) {
 		t.Errorf("termination ends = %v, %v; want A then B", ends[0], ends[1])
 	}
 
-	ctIDs, _ := terms["termination_type_id"].([]any)
+	ctIDs := terms["termination_type_id"]
 	if ctIDs[0] != 42 {
 		t.Errorf("termination_type_id = %v, want the ContentType ID 42", ctIDs[0])
 	}
-	cableIDs, _ := terms["cable_id"].([]any)
+	cableIDs := terms["cable_id"]
 	if cableIDs[0] != 0 {
 		t.Errorf("cable_id = %v, want the 0 placeholder", cableIDs[0])
 	}
@@ -5605,11 +5605,11 @@ func TestCablesSkipPairsWithMissingInterfaces(t *testing.T) {
 	// No interfaces at all, so every pair is skipped.
 	cables, terms := c.Cables(map[string]int{}, 42)
 
-	labels, _ := cables["label"].([]any)
+	labels := cables["label"]
 	if len(labels) != 32 {
 		t.Errorf("cables = %d, want 32 (cables are still generated)", len(labels))
 	}
-	ends, _ := terms["cable_end"].([]any)
+	ends := terms["cable_end"]
 	if len(ends) != 0 {
 		t.Errorf("terminations = %d, want 0 when interfaces are unknown", len(ends))
 	}
@@ -5741,13 +5741,15 @@ Then the derived-count methods per the table, the name helpers per the name tabl
 
 - `DeviceTypes() []map[string]any` — three entries from `topology.py:109-137`, keys `name`, `manufacturer`, `model`, `slug`, `u_height`; heights 2, 1, 6.
 - `DeviceRoles() []map[string]any` — three entries from `topology.py:139-157`, keys `name`, `slug`, `color`; colors `ff0000`, `00ff00`, `0000ff`.
-- `Devices(siteID int, typeIDs, roleIDs map[string]int) map[string][]any` — columns `name`, `device_type_id`, `role_id`, `site_id`, `status`, `serial`; spines, then leaves, then GPU servers; `status` always `"active"`.
+- `Devices(siteID int, typeIDs, roleIDs map[string]int) map[string][]any` — column-oriented, matching `parquetutil.Create`'s input and the Python `Dict[str, List[Any]]` — columns `name`, `device_type_id`, `role_id`, `site_id`, `status`, `serial`; spines, then leaves, then GPU servers; `status` always `"active"`.
 - `Interfaces(deviceIDs map[string]int) map[string][]any` — columns `device_id`, `name`, `type`, `enabled`, `description`; skip a device whose name is absent from the map; `enabled` always `true`.
 - `Cables(interfaceIDs map[string]int, terminationTypeID int) (cables, terminations map[string][]any)` — exactly the transcribed algorithm above.
 - `UpdateTerminationsWithCableIDs(terms map[string][]any, labelToID map[string]int) map[string][]any` — from `topology.py:420-454`; drop rows whose label has no ID, and drop the `_label` column.
 - `Summary() string` — from `topology.py:456-469`, with thousands separators on `TotalDevices` and `EstimatedCables`. Go has no `{:,}` verb; write a small `comma(int) string` helper.
 
 Signature note: Python's `generate_devices` took an unused `rack_ids` parameter (`topology.py:164`). Drop it — an unused parameter is noise in Go and no caller passes it.
+
+Return-type note: every generator returns `map[string][]any` — column name to column values. That is the Python `Dict[str, List[Any]]` shape, it is exactly what `parquetutil.Create` accepts, and it is what `UpdateTerminationsWithCableIDs` takes, so `Cables`'s terminations chain into it without conversion. Do NOT return `map[string]any` and make callers type-assert each column; that breaks the chain and adds friction at every call site in example 06.
 
 - [ ] **Step 4: Run tests to verify they pass**
 
