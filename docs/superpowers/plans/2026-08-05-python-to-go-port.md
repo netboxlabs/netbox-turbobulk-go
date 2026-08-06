@@ -522,18 +522,6 @@ import (
 	"time"
 )
 
-// decodeWithRaw unmarshals b into v while also capturing every field of the
-// object in *raw, so callers can reach server fields this package does not
-// model. The local defined type strips v's UnmarshalJSON method, which is what
-// keeps this from recursing.
-func decodeWithRaw[T any](b []byte, v *T, raw *map[string]json.RawMessage) error {
-	type plain T
-	if err := json.Unmarshal(b, (*plain)(v)); err != nil {
-		return err
-	}
-	return json.Unmarshal(b, raw)
-}
-
 // JobResult is the status and outcome of a bulk operation job.
 type JobResult struct {
 	JobID           string     `json:"job_id"`
@@ -556,7 +544,13 @@ type JobResult struct {
 }
 
 // UnmarshalJSON decodes a job result, retaining the complete response in Raw.
-func (r *JobResult) UnmarshalJSON(b []byte) error { return decodeWithRaw(b, r, &r.Raw) }
+func (r *JobResult) UnmarshalJSON(b []byte) error {
+	type plain JobResult // strips JobResult's UnmarshalJSON so this doesn't recurse
+	if err := json.Unmarshal(b, (*plain)(r)); err != nil {
+		return err
+	}
+	return json.Unmarshal(b, &r.Raw)
+}
 
 // JobData is the operation-specific payload of a JobResult. Which fields are
 // populated depends on the operation and on whether it was a dry run.
@@ -588,7 +582,13 @@ type JobData struct {
 }
 
 // UnmarshalJSON decodes job data, retaining the complete object in Raw.
-func (d *JobData) UnmarshalJSON(b []byte) error { return decodeWithRaw(b, d, &d.Raw) }
+func (d *JobData) UnmarshalJSON(b []byte) error {
+	type plain JobData // strips JobData's UnmarshalJSON so this doesn't recurse
+	if err := json.Unmarshal(b, (*plain)(d)); err != nil {
+		return err
+	}
+	return json.Unmarshal(b, &d.Raw)
+}
 
 // JobError is the structured error a failed job reports.
 type JobError struct {
@@ -604,7 +604,13 @@ type JobError struct {
 }
 
 // UnmarshalJSON decodes a job error, retaining the complete object in Raw.
-func (e *JobError) UnmarshalJSON(b []byte) error { return decodeWithRaw(b, e, &e.Raw) }
+func (e *JobError) UnmarshalJSON(b []byte) error {
+	type plain JobError // strips JobError's UnmarshalJSON so this doesn't recurse
+	if err := json.Unmarshal(b, (*plain)(e)); err != nil {
+		return err
+	}
+	return json.Unmarshal(b, &e.Raw)
+}
 
 // PostHookResult is the outcome of a single post-operation hook.
 type PostHookResult struct {
@@ -616,7 +622,13 @@ type PostHookResult struct {
 }
 
 // UnmarshalJSON decodes a post-hook result, retaining the complete object in Raw.
-func (h *PostHookResult) UnmarshalJSON(b []byte) error { return decodeWithRaw(b, h, &h.Raw) }
+func (h *PostHookResult) UnmarshalJSON(b []byte) error {
+	type plain PostHookResult // strips PostHookResult's UnmarshalJSON so this doesn't recurse
+	if err := json.Unmarshal(b, (*plain)(h)); err != nil {
+		return err
+	}
+	return json.Unmarshal(b, &h.Raw)
+}
 
 // ExportResult is the outcome of an export. It embeds JobResult because an
 // export returns either a job result (cache miss, HTTP 202) or a bare cache
@@ -688,7 +700,13 @@ type ModelInfo struct {
 }
 
 // UnmarshalJSON decodes model info, retaining the complete object in Raw.
-func (m *ModelInfo) UnmarshalJSON(b []byte) error { return decodeWithRaw(b, m, &m.Raw) }
+func (m *ModelInfo) UnmarshalJSON(b []byte) error {
+	type plain ModelInfo // strips ModelInfo's UnmarshalJSON so this doesn't recurse
+	if err := json.Unmarshal(b, (*plain)(m)); err != nil {
+		return err
+	}
+	return json.Unmarshal(b, &m.Raw)
+}
 
 // ModelSchema is the field-level schema of a single model.
 type ModelSchema struct {
@@ -708,7 +726,13 @@ type ModelSchema struct {
 }
 
 // UnmarshalJSON decodes a model schema, retaining the complete object in Raw.
-func (s *ModelSchema) UnmarshalJSON(b []byte) error { return decodeWithRaw(b, s, &s.Raw) }
+func (s *ModelSchema) UnmarshalJSON(b []byte) error {
+	type plain ModelSchema // strips ModelSchema's UnmarshalJSON so this doesn't recurse
+	if err := json.Unmarshal(b, (*plain)(s)); err != nil {
+		return err
+	}
+	return json.Unmarshal(b, &s.Raw)
+}
 
 // SchemaField describes one field of a model.
 type SchemaField struct {
@@ -730,8 +754,17 @@ type SchemaField struct {
 }
 
 // UnmarshalJSON decodes a schema field, retaining the complete object in Raw.
-func (f *SchemaField) UnmarshalJSON(b []byte) error { return decodeWithRaw(b, f, &f.Raw) }
+func (f *SchemaField) UnmarshalJSON(b []byte) error {
+	type plain SchemaField // strips SchemaField's UnmarshalJSON so this doesn't recurse
+	if err := json.Unmarshal(b, (*plain)(f)); err != nil {
+		return err
+	}
+	return json.Unmarshal(b, &f.Raw)
+}
 ```
+
+Note on the shape of these `UnmarshalJSON` methods: each declares a local `type plain X` to strip its own method set before decoding, which is what keeps the call from recursing. This cannot be factored into a shared generic helper — Go does not permit `type plain T` where `T` is a type parameter. The four-line pattern repeats per type; the field declarations do not.
+
 
 - [ ] **Step 7: Run tests to verify they pass**
 
