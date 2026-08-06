@@ -6,7 +6,9 @@
 package parquetutil
 
 import (
+	"errors"
 	"fmt"
+	"io"
 	"os"
 	"sort"
 
@@ -102,6 +104,9 @@ func Read(path string) (map[string][]any, error) {
 		rr := parquet.NewRowGroupRowReader(rg)
 		for {
 			n, err := rr.ReadRows(buf)
+			// ReadRows legitimately returns n>0 together with io.EOF on a row
+			// group's final batch, so the rows read must be processed before
+			// the error is inspected.
 			for _, row := range buf[:n] {
 				for _, v := range row {
 					idx := v.Column()
@@ -112,10 +117,20 @@ func Read(path string) (map[string][]any, error) {
 				}
 			}
 			if err != nil {
-				break
+				if errors.Is(err, io.EOF) {
+					break
+				}
+				// A genuine I/O or decode error (truncated file, corrupt
+				// page, disk error) must not be mistaken for a clean end of
+				// row group: returning nil here would silently hand the
+				// caller a partial result.
+				rr.Close()
+				return nil, fmt.Errorf("read %s: %w", path, err)
 			}
 		}
-		rr.Close()
+		if err := rr.Close(); err != nil {
+			return nil, fmt.Errorf("close %s: %w", path, err)
+		}
 	}
 	return out, nil
 }

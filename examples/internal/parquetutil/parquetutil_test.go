@@ -1,6 +1,10 @@
 package parquetutil
 
 import (
+	"errors"
+	"fmt"
+	"io"
+	"os"
 	"path/filepath"
 	"testing"
 )
@@ -179,4 +183,52 @@ func TestSchemaHelpersNameExpectedColumns(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestReadReturnsErrorOnCorruptData proves that Read distinguishes a genuine
+// mid-read decode error from a clean end of row group. Flipping bits well
+// inside a data page (never touching the trailing footer, which is what
+// parquet.OpenFile parses to locate row groups in the first place) corrupts
+// a page's CRC32 checksum, so decoding that page must fail with a real error
+// — not a short, silently-partial result and a nil error, and not io.EOF.
+func TestReadReturnsErrorOnCorruptData(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "corrupt.parquet")
+
+	// Enough rows of a long-ish string that the column occupies many pages,
+	// so the corrupted region below reliably lands inside page data rather
+	// than in the small footer at the tail of the file.
+	n := 2000
+	vals := make([]any, n)
+	for i := range vals {
+		vals[i] = fmt.Sprintf("row-%06d-padding-to-give-the-page-body-real-size", i)
+	}
+	if err := Create(map[string][]any{"s": vals}, path); err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("ReadFile: %v", err)
+	}
+
+	// Flip 64 bytes starting a third of the way into the file. For this
+	// file size the footer is a few hundred bytes at most, so this offset is
+	// deep inside the data pages, not the footer.
+	start := len(data) / 3
+	for i := start; i < start+64; i++ {
+		data[i] ^= 0xFF
+	}
+	if err := os.WriteFile(path, data, 0o644); err != nil {
+		t.Fatalf("WriteFile: %v", err)
+	}
+
+	got, err := Read(path)
+	if err == nil {
+		t.Fatalf("Read returned a nil error for a corrupted file (got %d rows in column %q); "+
+			"a decode error must not be swallowed into a partial result", len(got["s"]), "s")
+	}
+	if errors.Is(err, io.EOF) {
+		t.Fatalf("Read's error was io.EOF, not a genuine decode error: %v", err)
+	}
+	t.Logf("Read correctly reported a decode error: %v", err)
 }
