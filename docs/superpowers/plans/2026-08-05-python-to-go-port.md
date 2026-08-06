@@ -6166,7 +6166,7 @@ The three-phase pattern it teaches, which example 06 repeats at scale:
 2. Export `dcim.cable` filtered to those labels to learn the assigned cable IDs, building a label-to-ID map.
 3. Load `dcim.cabletermination` rows with the real `cable_id`, `cable_end` of `"A"` or `"B"`, `termination_type_id` from `ContentTypeID`, and `termination_id` set to the interface ID.
 
-Cables need `validation_mode` `"full"`; the Python passes it at `05_cable_connections.py` where cables are loaded, because cable models have cross-field validation the default `auto` mode skips.
+Cables should be loaded with `validation_mode` `"full"` because cable models have cross-field validation the default `auto` mode skips. Note the Python example does NOT actually pass it — but `$PY/README.md:163-164` explicitly recommends it for cables ("Use full validation for complex models like cables"). The Go port follows the documented advice rather than the example's omission; record it as a deliberate divergence.
 
 - [ ] **Step 3: Build, check flags, verify, commit**
 
