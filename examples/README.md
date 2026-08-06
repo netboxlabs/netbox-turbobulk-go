@@ -48,8 +48,8 @@ Use `--test-data` to also test actual insert/delete operations.
 |---------|-------------|---------|---------------|
 | `01-hello-turbobulk` | Basic site insert | 10 sites | API connection, job polling |
 | `02-device-inventory` | Device bulk insert | 1,000 devices | FK resolution, tags, custom fields |
-| `03-export-transform` | ETL workflow | 1,000 sites | Export→transform→upsert |
-| `04-interface-bulk` | Interface creation | 4,000 interfaces | Dependency order |
+| `03-export-transform` | ETL workflow | Existing sites | Export→transform→upsert |
+| `04-interface-bulk` | Interface creation | 800 interfaces | Dependency order |
 | `05-cable-connections` | Cable creation | 50 cables | CableTermination, ContentType |
 | `06-gpu-datacenter-cabling` | Full datacenter | ~35K-200K cables | Iterative design workflow |
 | `07-post-hooks` | Post-operation hooks | Demo | Hook configuration, best practices |
