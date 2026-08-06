@@ -1,0 +1,375 @@
+package turbobulk
+
+import (
+	"net/http"
+	"net/url"
+	"strconv"
+	"time"
+)
+
+// Default polling behavior, matching the Python client.
+const (
+	defaultPollInterval = 1 * time.Second
+	defaultPollTimeout  = 1 * time.Hour
+)
+
+// request accumulates everything an option can set. Exactly one instance is
+// built per API call and consumed by the method that owns it.
+type request struct {
+	form            url.Values
+	body            map[string]any
+	postHooks       map[string]bool
+	pollInterval    time.Duration
+	pollTimeout     time.Duration
+	progress        func(Progress)
+	wait            bool
+	outputPath      string
+	includeOptional bool
+	operationLabel  string
+}
+
+// newRequest builds a request with the package defaults: polling enabled with
+// the default interval and timeout, waiting for job completion.
+func newRequest() *request {
+	return &request{
+		form:         url.Values{},
+		body:         map[string]any{},
+		pollInterval: defaultPollInterval,
+		pollTimeout:  defaultPollTimeout,
+		wait:         true,
+	}
+}
+
+// clientConfig accumulates what ClientOption values set.
+type clientConfig struct {
+	baseURL            string
+	token              string
+	httpClient         *http.Client
+	insecureSkipVerify bool
+	progress           func(Progress)
+}
+
+// Option interfaces. Each call type accepts only the options valid for it, so
+// misapplying an option is a compile error.
+type (
+	// ClientOption configures a Client at construction time.
+	ClientOption interface{ applyClient(*clientConfig) }
+	// LoadOption configures a Load or Validate call.
+	LoadOption interface{ applyLoad(*request) }
+	// DeleteOption configures a Delete call.
+	DeleteOption interface{ applyDelete(*request) }
+	// ExportOption configures an Export or CheckExportCache call.
+	ExportOption interface{ applyExport(*request) }
+	// TemplateOption configures a Template call.
+	TemplateOption interface{ applyTemplate(*request) }
+	// WaitOption configures a WaitForJob call.
+	WaitOption interface{ applyWait(*request) }
+)
+
+// Adapter types. Each implements the apply* methods for the call types its
+// options are valid on, so each option is written exactly once.
+type (
+	loadOpt     func(*request) // Load only
+	deleteOpt   func(*request) // Delete only
+	exportOpt   func(*request) // Export only
+	templateOpt func(*request) // Template only
+	waitOpt     func(*request) // WaitForJob only
+	writeOpt    func(*request) // Load + Delete
+	commonOpt   func(*request) // Load + Delete + Export
+	pollOpt     func(*request) // Load + Delete + Export + WaitForJob
+)
+
+func (f loadOpt) applyLoad(r *request)         { f(r) }
+func (f deleteOpt) applyDelete(r *request)     { f(r) }
+func (f exportOpt) applyExport(r *request)     { f(r) }
+func (f templateOpt) applyTemplate(r *request) { f(r) }
+func (f waitOpt) applyWait(r *request)         { f(r) }
+
+func (f writeOpt) applyLoad(r *request)   { f(r) }
+func (f writeOpt) applyDelete(r *request) { f(r) }
+
+func (f commonOpt) applyLoad(r *request)   { f(r) }
+func (f commonOpt) applyDelete(r *request) { f(r) }
+func (f commonOpt) applyExport(r *request) { f(r) }
+
+func (f pollOpt) applyLoad(r *request)   { f(r) }
+func (f pollOpt) applyDelete(r *request) { f(r) }
+func (f pollOpt) applyExport(r *request) { f(r) }
+func (f pollOpt) applyWait(r *request)   { f(r) }
+
+// progressOption is a struct rather than a func adapter because it applies to
+// both a request and a clientConfig, which need different method signatures.
+type progressOption struct{ fn func(Progress) }
+
+func (o progressOption) applyClient(c *clientConfig) { c.progress = o.fn }
+func (o progressOption) applyLoad(r *request)        { r.progress = o.fn }
+func (o progressOption) applyDelete(r *request)      { r.progress = o.fn }
+func (o progressOption) applyExport(r *request)      { r.progress = o.fn }
+func (o progressOption) applyWait(r *request)        { r.progress = o.fn }
+
+// clientOpt adapts a plain function to ClientOption.
+type clientOpt func(*clientConfig)
+
+func (f clientOpt) applyClient(c *clientConfig) { f(c) }
+
+// ---- Client options ----
+
+// WithBaseURL sets the NetBox base URL, overriding the NETBOX_URL environment
+// variable. Any trailing slash is stripped by New.
+func WithBaseURL(u string) ClientOption {
+	return clientOpt(func(c *clientConfig) { c.baseURL = u })
+}
+
+// WithToken sets the API token, overriding the NETBOX_TOKEN environment
+// variable. A token beginning with "nbt_" is sent as a Bearer token; anything
+// else is sent as a legacy Token credential.
+func WithToken(t string) ClientOption {
+	return clientOpt(func(c *clientConfig) { c.token = t })
+}
+
+// WithHTTPClient supplies the http.Client used for all requests. The client's
+// redirect policy is overridden, because download redirects must be followed
+// manually to strip the Authorization header.
+func WithHTTPClient(h *http.Client) ClientOption {
+	return clientOpt(func(c *clientConfig) { c.httpClient = h })
+}
+
+// WithInsecureSkipVerify disables TLS certificate verification. It is the
+// equivalent of the Python client's verify_ssl=False and should be used only
+// against instances with self-signed certificates.
+func WithInsecureSkipVerify() ClientOption {
+	return clientOpt(func(c *clientConfig) { c.insecureSkipVerify = true })
+}
+
+// ---- Load-only options ----
+
+// WithMode sets the load mode: "insert" (default) or "upsert".
+func WithMode(mode string) LoadOption {
+	return loadOpt(func(r *request) { r.form.Set("mode", mode) })
+}
+
+// WithConflictFields sets the fields used for upsert conflict detection. Each
+// field is sent as a separate form entry, never comma-joined.
+func WithConflictFields(fields ...string) LoadOption {
+	return loadOpt(func(r *request) {
+		for _, f := range fields {
+			r.form.Add("conflict_fields", f)
+		}
+	})
+}
+
+// WithConflictConstraint names a database constraint for expression-based
+// upsert conflicts. When set, the server ignores conflict fields.
+func WithConflictConstraint(name string) LoadOption {
+	return loadOpt(func(r *request) { r.form.Set("conflict_constraint", name) })
+}
+
+// WithValidationMode sets validation behavior: "none", "auto" (default), or
+// "full".
+func WithValidationMode(mode string) LoadOption {
+	return loadOpt(func(r *request) { r.form.Set("validation_mode", mode) })
+}
+
+// WithPostHooks enables or disables individual post-operation hooks. The
+// server accepts it on both load and delete.
+func WithPostHooks(hooks map[string]bool) interface {
+	LoadOption
+	DeleteOption
+} {
+	return writeOpt(func(r *request) { r.postHooks = hooks })
+}
+
+// WithApplySaveHooks controls post-merge SQL fixups for computed fields.
+// Omitting this option leaves the server default in place.
+func WithApplySaveHooks(v bool) LoadOption {
+	return loadOpt(func(r *request) { r.form.Set("apply_save_hooks", strconv.FormatBool(v)) })
+}
+
+// ---- Delete-only options ----
+
+// WithKeyFields sets the fields identifying rows to delete, defaulting to the
+// primary key. Each field is sent as a separate form entry.
+func WithKeyFields(fields ...string) DeleteOption {
+	return deleteOpt(func(r *request) {
+		for _, f := range fields {
+			r.form.Add("key_fields", f)
+		}
+	})
+}
+
+// WithCascadeNullableFKs controls whether nullable foreign-key references are
+// cleared before deletion. Defaults to true server-side.
+func WithCascadeNullableFKs(v bool) DeleteOption {
+	return deleteOpt(func(r *request) { r.form.Set("cascade_nullable_fks", strconv.FormatBool(v)) })
+}
+
+// ---- Load + Delete options ----
+
+// WithCreateChangelogs controls generation of ObjectChange audit records.
+func WithCreateChangelogs(v bool) interface {
+	LoadOption
+	DeleteOption
+} {
+	return writeOpt(func(r *request) { r.form.Set("create_changelogs", strconv.FormatBool(v)) })
+}
+
+// WithDispatchEvents overrides the server's global event dispatch setting.
+// Omitting this option leaves the global configuration in place.
+func WithDispatchEvents(v bool) interface {
+	LoadOption
+	DeleteOption
+} {
+	return writeOpt(func(r *request) { r.form.Set("dispatch_events", strconv.FormatBool(v)) })
+}
+
+// WithDryRun validates the operation without committing any changes.
+func WithDryRun() interface {
+	LoadOption
+	DeleteOption
+} {
+	return writeOpt(func(r *request) { r.form.Set("dry_run", "true") })
+}
+
+// ---- Load + Delete + Export options ----
+
+// WithBranch targets a NetBox Branching branch by name.
+func WithBranch(name string) interface {
+	LoadOption
+	DeleteOption
+	ExportOption
+} {
+	return commonOpt(func(r *request) {
+		r.form.Set("branch", name)
+		r.body["branch"] = name
+	})
+}
+
+// WithNoWait returns as soon as the job is submitted instead of polling for
+// completion. Waiting is the default.
+func WithNoWait() interface {
+	LoadOption
+	DeleteOption
+	ExportOption
+} {
+	return commonOpt(func(r *request) { r.wait = false })
+}
+
+// ---- Export-only options ----
+
+// WithFilters restricts the export to rows matching Django-style filters.
+func WithFilters(f map[string]any) ExportOption {
+	return exportOpt(func(r *request) { r.body["filters"] = f })
+}
+
+// WithFields limits the export to the named fields.
+func WithFields(fields ...string) ExportOption {
+	return exportOpt(func(r *request) { r.body["fields"] = fields })
+}
+
+// WithIncludeCustomFields controls inclusion of the custom_field_data column.
+func WithIncludeCustomFields(v bool) ExportOption {
+	return exportOpt(func(r *request) { r.body["include_custom_fields"] = v })
+}
+
+// WithIncludeTags controls inclusion of the tags column.
+func WithIncludeTags(v bool) ExportOption {
+	return exportOpt(func(r *request) { r.body["include_tags"] = v })
+}
+
+// WithFormat sets the export format: "jsonl" (default) or "parquet".
+func WithFormat(f string) ExportOption {
+	return exportOpt(func(r *request) { r.body["format"] = f })
+}
+
+// WithOutputPath sets where the downloaded export file is written. This is
+// client-side only and is never sent to the server. Without it, the file goes
+// to a temporary file.
+func WithOutputPath(p string) ExportOption {
+	return exportOpt(func(r *request) { r.outputPath = p })
+}
+
+// WithForceRefresh bypasses the export cache and generates a fresh export.
+func WithForceRefresh() ExportOption {
+	return exportOpt(func(r *request) { r.body["force_refresh"] = true })
+}
+
+// WithCheckCacheOnly reports cache status without creating a job on a miss.
+func WithCheckCacheOnly() ExportOption {
+	return exportOpt(func(r *request) { r.body["check_cache_only"] = true })
+}
+
+// WithClientCacheKey supplies the caller's cached version key, letting the
+// server answer 304 Not Modified when the cached copy is current.
+func WithClientCacheKey(k string) ExportOption {
+	return exportOpt(func(r *request) { r.body["client_cache_key"] = k })
+}
+
+// ---- Polling options (Load + Delete + Export + WaitForJob) ----
+
+// WithPollInterval sets the delay between job status polls. Defaults to one
+// second.
+func WithPollInterval(d time.Duration) interface {
+	LoadOption
+	DeleteOption
+	ExportOption
+	WaitOption
+} {
+	return pollOpt(func(r *request) { r.pollInterval = d })
+}
+
+// WithPollTimeout caps how long a job is polled before the call gives up.
+// Defaults to one hour. Context cancellation is honored independently;
+// whichever fires first ends the poll.
+func WithPollTimeout(d time.Duration) interface {
+	LoadOption
+	DeleteOption
+	ExportOption
+	WaitOption
+} {
+	return pollOpt(func(r *request) { r.pollTimeout = d })
+}
+
+// WithProgress installs a callback invoked on each job status change. Passed to
+// New it becomes the client-wide default; passed to a call it applies to that
+// call only. See LogProgress for a callback that reproduces the Python
+// client's verbose output.
+func WithProgress(fn func(Progress)) interface {
+	ClientOption
+	LoadOption
+	DeleteOption
+	ExportOption
+	WaitOption
+} {
+	return progressOption{fn: fn}
+}
+
+// ---- WaitForJob-only options ----
+
+// WithOperationLabel overrides the human-readable operation name reported to
+// the progress callback.
+func WithOperationLabel(label string) WaitOption {
+	return waitOpt(func(r *request) { r.operationLabel = label })
+}
+
+// ---- Template-only options ----
+
+// WithOptionalFields includes nullable fields that have defaults in the
+// generated template.
+func WithOptionalFields() TemplateOption {
+	return templateOpt(func(r *request) { r.includeOptional = true })
+}
+
+// Progress reports a job status change to a callback installed by
+// WithProgress.
+type Progress struct {
+	// Operation is a human-readable label such as "insert dcim.site".
+	Operation string
+	// JobID is the identifier of the job this event reports on.
+	JobID string
+	// Status is the job's current status, e.g. "pending", "running", "done".
+	Status string
+	// Elapsed is the time since polling for this job began.
+	Elapsed time.Duration
+	// Result is set only on the terminal event.
+	Result *JobResult
+}
