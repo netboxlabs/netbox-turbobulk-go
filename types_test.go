@@ -153,12 +153,18 @@ func TestModelSchemaDecodesFields(t *testing.T) {
 	const body = `{
 		"app_label": "dcim",
 		"model_name": "site",
-		"table": "dcim_site",
+		"db_table": "dcim_site",
+		"verbose_name": "site",
+		"primary_key_field": "id",
+		"unique_constraints": [["name", "tenant"]],
+		"supports_custom_fields": true,
+		"supports_tags": true,
 		"fields": [
-			{"name":"id","type":"AutoField","primary_key":true,"nullable":false,"default":null},
-			{"name":"site","type":"ForeignKey","primary_key":false,"nullable":false,"default":null,"foreign_key":"dcim.site"},
-			{"name":"status","type":"CharField","primary_key":false,"nullable":false,"default":"active"}
-		]
+			{"name":"id","type":"BigAutoField","db_type":"bigint","arrow_type":"int64","primary_key":true,"unique":true,"nullable":false,"foreign_key":null,"max_length":null,"default":null},
+			{"name":"site","type":"ForeignKey","db_type":"bigint","arrow_type":"int64","primary_key":false,"unique":false,"nullable":false,"foreign_key":"dcim.site","max_length":null,"default":null},
+			{"name":"status","type":"CharField","db_type":"varchar(50)","arrow_type":"string","primary_key":false,"unique":false,"nullable":false,"foreign_key":null,"max_length":50,"default":"active"}
+		],
+		"some_future_field": 1
 	}`
 
 	var got ModelSchema
@@ -176,6 +182,100 @@ func TestModelSchemaDecodesFields(t *testing.T) {
 	}
 	if got.Fields[2].Default != "active" {
 		t.Errorf("Fields[2].Default = %v, want active", got.Fields[2].Default)
+	}
+
+	// Field names come from the real endpoint, not an invented shape:
+	// docs/api-reference.md documents db_table, not table.
+	if got.DBTable != "dcim_site" {
+		t.Errorf("DBTable = %q, want dcim_site", got.DBTable)
+	}
+	if got.VerboseName != "site" {
+		t.Errorf("VerboseName = %q, want site", got.VerboseName)
+	}
+	if got.PrimaryKeyField != "id" {
+		t.Errorf("PrimaryKeyField = %q, want id", got.PrimaryKeyField)
+	}
+	if len(got.UniqueConstraints) != 1 || len(got.UniqueConstraints[0]) != 2 {
+		t.Errorf("UniqueConstraints = %v, want one two-column constraint", got.UniqueConstraints)
+	}
+	if !got.SupportsCustomFields || !got.SupportsTags {
+		t.Errorf("SupportsCustomFields=%v SupportsTags=%v, want both true",
+			got.SupportsCustomFields, got.SupportsTags)
+	}
+	if got.Fields[0].DBType != "bigint" || got.Fields[0].ArrowType != "int64" {
+		t.Errorf("Fields[0] db_type=%q arrow_type=%q", got.Fields[0].DBType, got.Fields[0].ArrowType)
+	}
+	if !got.Fields[0].Unique {
+		t.Error("Fields[0].Unique = false, want true")
+	}
+	if got.Fields[2].MaxLength == nil || *got.Fields[2].MaxLength != 50 {
+		t.Errorf("Fields[2].MaxLength = %v, want 50", got.Fields[2].MaxLength)
+	}
+	if got.Fields[0].MaxLength != nil {
+		t.Errorf("Fields[0].MaxLength = %v, want nil for an explicit JSON null", got.Fields[0].MaxLength)
+	}
+	if _, ok := got.Raw["some_future_field"]; !ok {
+		t.Error("ModelSchema.Raw did not retain the unmodeled field")
+	}
+	if _, ok := got.Fields[0].Raw["arrow_type"]; !ok {
+		t.Error("SchemaField.Raw was not populated")
+	}
+}
+
+func TestModelInfoDecodesRealListShape(t *testing.T) {
+	const body = `{
+		"app_label": "dcim",
+		"model_name": "device",
+		"full_name": "dcim.device",
+		"db_table": "dcim_device",
+		"verbose_name": "device",
+		"supports_custom_fields": true,
+		"supports_tags": true,
+		"some_future_field": "kept"
+	}`
+
+	var got ModelInfo
+	if err := json.Unmarshal([]byte(body), &got); err != nil {
+		t.Fatalf("Unmarshal: %v", err)
+	}
+	if got.FullName != "dcim.device" {
+		t.Errorf("FullName = %q, want dcim.device", got.FullName)
+	}
+	if got.DBTable != "dcim_device" {
+		t.Errorf("DBTable = %q, want dcim_device", got.DBTable)
+	}
+	if got.VerboseName != "device" {
+		t.Errorf("VerboseName = %q, want device", got.VerboseName)
+	}
+	if !got.SupportsCustomFields || !got.SupportsTags {
+		t.Error("SupportsCustomFields/SupportsTags did not decode")
+	}
+	if _, ok := got.Raw["some_future_field"]; !ok {
+		t.Error("ModelInfo.Raw did not retain the unmodeled field")
+	}
+}
+
+func TestLeafTypesPopulateRaw(t *testing.T) {
+	var he JobError
+	if err := json.Unmarshal([]byte(`{"error_type":"fk","message":"m","future":1}`), &he); err != nil {
+		t.Fatalf("JobError Unmarshal: %v", err)
+	}
+	if he.ErrorType != "fk" {
+		t.Errorf("ErrorType = %q", he.ErrorType)
+	}
+	if _, ok := he.Raw["future"]; !ok {
+		t.Error("JobError.Raw was not populated")
+	}
+
+	var ph PostHookResult
+	if err := json.Unmarshal([]byte(`{"success":true,"rows_updated":50,"future":2}`), &ph); err != nil {
+		t.Fatalf("PostHookResult Unmarshal: %v", err)
+	}
+	if !ph.Success || ph.RowsUpdated != 50 {
+		t.Errorf("PostHookResult = %+v", ph)
+	}
+	if _, ok := ph.Raw["future"]; !ok {
+		t.Error("PostHookResult.Raw was not populated")
 	}
 }
 
@@ -209,6 +309,9 @@ func TestExportResultDecodesCacheHit(t *testing.T) {
 	}
 	if got.Status != "completed" {
 		t.Errorf("embedded JobResult.Status = %q, want completed", got.Status)
+	}
+	if _, ok := got.Raw["cache_key"]; !ok {
+		t.Error("ExportResult.Raw (via the embedded JobResult) was not populated")
 	}
 }
 

@@ -7,26 +7,6 @@ import (
 
 // JobResult is the status and outcome of a bulk operation job.
 type JobResult struct {
-	JobID           string
-	Name            string
-	Status          string
-	User            string
-	Error           string
-	StatusURL       string
-	Message         string
-	Created         *time.Time
-	Started         *time.Time
-	Completed       *time.Time
-	DurationSeconds *float64
-	DryRun          bool
-	Data            *JobData
-
-	// Raw holds every field of the decoded response, including those not
-	// modeled above.
-	Raw map[string]json.RawMessage
-}
-
-type jobResultWire struct {
 	JobID           string     `json:"job_id"`
 	Name            string     `json:"name"`
 	Status          string     `json:"status"`
@@ -40,54 +20,24 @@ type jobResultWire struct {
 	DurationSeconds *float64   `json:"duration_seconds"`
 	DryRun          bool       `json:"dry_run"`
 	Data            *JobData   `json:"data"`
+
+	// Raw holds every field of the decoded response, including those not
+	// modeled above.
+	Raw map[string]json.RawMessage `json:"-"`
 }
 
 // UnmarshalJSON decodes a job result, retaining the complete response in Raw.
 func (r *JobResult) UnmarshalJSON(b []byte) error {
-	if err := json.Unmarshal(b, &r.Raw); err != nil {
+	type plain JobResult // strips JobResult's UnmarshalJSON so this doesn't recurse
+	if err := json.Unmarshal(b, (*plain)(r)); err != nil {
 		return err
 	}
-	var w jobResultWire
-	if err := json.Unmarshal(b, &w); err != nil {
-		return err
-	}
-	r.JobID, r.Name, r.Status, r.User = w.JobID, w.Name, w.Status, w.User
-	r.Error, r.StatusURL, r.Message = w.Error, w.StatusURL, w.Message
-	r.Created, r.Started, r.Completed = w.Created, w.Started, w.Completed
-	r.DurationSeconds, r.DryRun, r.Data = w.DurationSeconds, w.DryRun, w.Data
-	return nil
+	return json.Unmarshal(b, &r.Raw)
 }
 
 // JobData is the operation-specific payload of a JobResult. Which fields are
 // populated depends on the operation and on whether it was a dry run.
 type JobData struct {
-	Model              string
-	Mode               string
-	RowsProcessed      int
-	RowsInserted       int
-	RowsUpdated        int
-	RowsDeleted        int
-	RowsAffected       int
-	TagsProcessed      int
-	DryRun             bool
-	Valid              bool
-	Success            bool
-	Rows               int
-	FKsWouldNullify    int
-	Errors             []any
-	Warnings           []any
-	PostHooks          map[string]PostHookResult
-	EventDispatchJobID string
-	FileURL            string
-	FilePath           string
-	Error              *JobError
-
-	// Raw holds every field of the decoded data object, including those not
-	// modeled above.
-	Raw map[string]json.RawMessage
-}
-
-type jobDataWire struct {
 	Model              string                    `json:"model"`
 	Mode               string                    `json:"mode"`
 	RowsProcessed      int                       `json:"rows_processed"`
@@ -108,30 +58,19 @@ type jobDataWire struct {
 	FileURL            string                    `json:"file_url"`
 	FilePath           string                    `json:"file_path"`
 	Error              *JobError                 `json:"error"`
+
+	// Raw holds every field of the decoded data object, including those not
+	// modeled above.
+	Raw map[string]json.RawMessage `json:"-"`
 }
 
 // UnmarshalJSON decodes job data, retaining the complete object in Raw.
 func (d *JobData) UnmarshalJSON(b []byte) error {
-	if err := json.Unmarshal(b, &d.Raw); err != nil {
+	type plain JobData // strips JobData's UnmarshalJSON so this doesn't recurse
+	if err := json.Unmarshal(b, (*plain)(d)); err != nil {
 		return err
 	}
-	var w jobDataWire
-	if err := json.Unmarshal(b, &w); err != nil {
-		return err
-	}
-	*d = JobData{
-		Model: w.Model, Mode: w.Mode,
-		RowsProcessed: w.RowsProcessed, RowsInserted: w.RowsInserted,
-		RowsUpdated: w.RowsUpdated, RowsDeleted: w.RowsDeleted,
-		RowsAffected: w.RowsAffected, TagsProcessed: w.TagsProcessed,
-		DryRun: w.DryRun, Valid: w.Valid, Success: w.Success,
-		Rows: w.Rows, FKsWouldNullify: w.FKsWouldNullify,
-		Errors: w.Errors, Warnings: w.Warnings, PostHooks: w.PostHooks,
-		EventDispatchJobID: w.EventDispatchJobID,
-		FileURL:            w.FileURL, FilePath: w.FilePath,
-		Error: w.Error, Raw: d.Raw,
-	}
-	return nil
+	return json.Unmarshal(b, &d.Raw)
 }
 
 // JobError is the structured error a failed job reports.
@@ -142,12 +81,36 @@ type JobError struct {
 	Value           string `json:"value"`
 	ReferencedTable string `json:"referenced_table"`
 	Suggestion      string `json:"suggestion"`
+
+	// Raw holds every field of the decoded object.
+	Raw map[string]json.RawMessage `json:"-"`
+}
+
+// UnmarshalJSON decodes a job error, retaining the complete object in Raw.
+func (e *JobError) UnmarshalJSON(b []byte) error {
+	type plain JobError // strips JobError's UnmarshalJSON so this doesn't recurse
+	if err := json.Unmarshal(b, (*plain)(e)); err != nil {
+		return err
+	}
+	return json.Unmarshal(b, &e.Raw)
 }
 
 // PostHookResult is the outcome of a single post-operation hook.
 type PostHookResult struct {
 	Success     bool `json:"success"`
 	RowsUpdated int  `json:"rows_updated"`
+
+	// Raw holds every field of the decoded object.
+	Raw map[string]json.RawMessage `json:"-"`
+}
+
+// UnmarshalJSON decodes a post-hook result, retaining the complete object in Raw.
+func (h *PostHookResult) UnmarshalJSON(b []byte) error {
+	type plain PostHookResult // strips PostHookResult's UnmarshalJSON so this doesn't recurse
+	if err := json.Unmarshal(b, (*plain)(h)); err != nil {
+		return err
+	}
+	return json.Unmarshal(b, &h.Raw)
 }
 
 // ExportResult is the outcome of an export. It embeds JobResult because an
@@ -156,21 +119,6 @@ type PostHookResult struct {
 type ExportResult struct {
 	JobResult
 
-	Cached         bool
-	StatusCode     int
-	CacheKey       string
-	CacheCreatedAt *time.Time
-	DownloadURL    string
-	FileSizeBytes  int64
-	RowCount       int
-	DataChanged    bool
-
-	// Path is where the downloaded file was written on the local filesystem.
-	// Empty when nothing was downloaded.
-	Path string
-}
-
-type exportResultWire struct {
 	Cached         bool       `json:"cached"`
 	CacheKey       string     `json:"cache_key"`
 	CacheCreatedAt *time.Time `json:"cache_created_at"`
@@ -178,15 +126,37 @@ type exportResultWire struct {
 	FileSizeBytes  int64      `json:"file_size_bytes"`
 	RowCount       int        `json:"row_count"`
 	DataChanged    bool       `json:"data_changed"`
+
+	// StatusCode is the HTTP status the export call returned: 200 for a cache
+	// hit, 202 for a new job, 304 when the caller's cached copy is current.
+	// It is set by the client, not decoded from the body.
+	StatusCode int `json:"-"`
+
+	// Path is where the downloaded file was written on the local filesystem.
+	// Empty when nothing was downloaded. Set by the client, not decoded.
+	Path string `json:"-"`
 }
 
 // UnmarshalJSON decodes an export response into both the embedded JobResult
 // and the export-specific fields.
+//
+// An anonymous struct is used for the outer fields rather than a defined type:
+// any type whose underlying struct embeds JobResult would inherit JobResult's
+// promoted UnmarshalJSON and decode only the embedded part. Anonymous structs
+// have no promoted methods.
 func (r *ExportResult) UnmarshalJSON(b []byte) error {
 	if err := r.JobResult.UnmarshalJSON(b); err != nil {
 		return err
 	}
-	var w exportResultWire
+	var w struct {
+		Cached         bool       `json:"cached"`
+		CacheKey       string     `json:"cache_key"`
+		CacheCreatedAt *time.Time `json:"cache_created_at"`
+		DownloadURL    string     `json:"download_url"`
+		FileSizeBytes  int64      `json:"file_size_bytes"`
+		RowCount       int        `json:"row_count"`
+		DataChanged    bool       `json:"data_changed"`
+	}
 	if err := json.Unmarshal(b, &w); err != nil {
 		return err
 	}
@@ -196,98 +166,81 @@ func (r *ExportResult) UnmarshalJSON(b []byte) error {
 	return nil
 }
 
-// ModelInfo identifies a model TurboBulk can operate on.
+// ModelInfo identifies a model TurboBulk can operate on. Field names follow
+// the list endpoint documented in docs/api-reference.md.
 type ModelInfo struct {
-	AppLabel  string
-	ModelName string
-	Label     string
+	AppLabel             string `json:"app_label"`
+	ModelName            string `json:"model_name"`
+	FullName             string `json:"full_name"`
+	DBTable              string `json:"db_table"`
+	VerboseName          string `json:"verbose_name"`
+	SupportsCustomFields bool   `json:"supports_custom_fields"`
+	SupportsTags         bool   `json:"supports_tags"`
 
-	// Raw holds every field of the decoded object.
-	Raw map[string]json.RawMessage
-}
-
-type modelInfoWire struct {
-	AppLabel  string `json:"app_label"`
-	ModelName string `json:"model_name"`
-	Label     string `json:"label"`
+	// Raw holds every field of the decoded object, including those not
+	// modeled above.
+	Raw map[string]json.RawMessage `json:"-"`
 }
 
 // UnmarshalJSON decodes model info, retaining the complete object in Raw.
 func (m *ModelInfo) UnmarshalJSON(b []byte) error {
-	if err := json.Unmarshal(b, &m.Raw); err != nil {
+	type plain ModelInfo // strips ModelInfo's UnmarshalJSON so this doesn't recurse
+	if err := json.Unmarshal(b, (*plain)(m)); err != nil {
 		return err
 	}
-	var w modelInfoWire
-	if err := json.Unmarshal(b, &w); err != nil {
-		return err
-	}
-	m.AppLabel, m.ModelName, m.Label = w.AppLabel, w.ModelName, w.Label
-	return nil
+	return json.Unmarshal(b, &m.Raw)
 }
 
 // ModelSchema is the field-level schema of a single model.
 type ModelSchema struct {
-	AppLabel  string
-	ModelName string
-	Table     string
-	Fields    []SchemaField
+	AppLabel             string        `json:"app_label"`
+	ModelName            string        `json:"model_name"`
+	DBTable              string        `json:"db_table"`
+	VerboseName          string        `json:"verbose_name"`
+	Fields               []SchemaField `json:"fields"`
+	PrimaryKeyField      string        `json:"primary_key_field"`
+	UniqueConstraints    [][]string    `json:"unique_constraints"`
+	SupportsCustomFields bool          `json:"supports_custom_fields"`
+	SupportsTags         bool          `json:"supports_tags"`
 
-	// Raw holds every field of the decoded object.
-	Raw map[string]json.RawMessage
-}
-
-type modelSchemaWire struct {
-	AppLabel  string        `json:"app_label"`
-	ModelName string        `json:"model_name"`
-	Table     string        `json:"table"`
-	Fields    []SchemaField `json:"fields"`
+	// Raw holds every field of the decoded object, including those not
+	// modeled above.
+	Raw map[string]json.RawMessage `json:"-"`
 }
 
 // UnmarshalJSON decodes a model schema, retaining the complete object in Raw.
 func (s *ModelSchema) UnmarshalJSON(b []byte) error {
-	if err := json.Unmarshal(b, &s.Raw); err != nil {
+	type plain ModelSchema // strips ModelSchema's UnmarshalJSON so this doesn't recurse
+	if err := json.Unmarshal(b, (*plain)(s)); err != nil {
 		return err
 	}
-	var w modelSchemaWire
-	if err := json.Unmarshal(b, &w); err != nil {
-		return err
-	}
-	s.AppLabel, s.ModelName, s.Table, s.Fields = w.AppLabel, w.ModelName, w.Table, w.Fields
-	return nil
+	return json.Unmarshal(b, &s.Raw)
 }
 
 // SchemaField describes one field of a model.
 type SchemaField struct {
-	Name       string
-	Type       string
-	PrimaryKey bool
-	Nullable   bool
-	Default    any
-	ForeignKey string
-
-	// Raw holds every field of the decoded object.
-	Raw map[string]json.RawMessage
-}
-
-type schemaFieldWire struct {
 	Name       string `json:"name"`
 	Type       string `json:"type"`
-	PrimaryKey bool   `json:"primary_key"`
+	DBType     string `json:"db_type"`
+	ArrowType  string `json:"arrow_type"`
 	Nullable   bool   `json:"nullable"`
-	Default    any    `json:"default"`
+	PrimaryKey bool   `json:"primary_key"`
+	Unique     bool   `json:"unique"`
 	ForeignKey string `json:"foreign_key"`
+	Choices    any    `json:"choices"`
+	MaxLength  *int   `json:"max_length"`
+	Default    any    `json:"default"`
+
+	// Raw holds every field of the decoded object, including those not
+	// modeled above.
+	Raw map[string]json.RawMessage `json:"-"`
 }
 
 // UnmarshalJSON decodes a schema field, retaining the complete object in Raw.
 func (f *SchemaField) UnmarshalJSON(b []byte) error {
-	if err := json.Unmarshal(b, &f.Raw); err != nil {
+	type plain SchemaField // strips SchemaField's UnmarshalJSON so this doesn't recurse
+	if err := json.Unmarshal(b, (*plain)(f)); err != nil {
 		return err
 	}
-	var w schemaFieldWire
-	if err := json.Unmarshal(b, &w); err != nil {
-		return err
-	}
-	f.Name, f.Type, f.PrimaryKey = w.Name, w.Type, w.PrimaryKey
-	f.Nullable, f.Default, f.ForeignKey = w.Nullable, w.Default, w.ForeignKey
-	return nil
+	return json.Unmarshal(b, &f.Raw)
 }
