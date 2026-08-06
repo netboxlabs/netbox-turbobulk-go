@@ -31,7 +31,7 @@ import (
 	"strings"
 
 	"github.com/netboxlabs/turbobulk"
-	"github.com/netboxlabs/turbobulk/examples/internal/parquetutil"
+	"github.com/netboxlabs/turbobulk/examples/internal/jsonlutil"
 	"github.com/netboxlabs/turbobulk/examples/internal/runner"
 )
 
@@ -91,13 +91,12 @@ func exampleDryRunValidation(ctx context.Context, c *turbobulk.Client, prefix st
 	fmt.Println("\n--- Example: Dry-Run Validation ---")
 	fmt.Println("  Use a dry run to validate data before committing.")
 
-	cols := map[string][]any{
-		"name":   {prefix + "-dryrun-site-1", prefix + "-dryrun-site-2"},
-		"slug":   {prefix + "-dryrun-site-1", prefix + "-dryrun-site-2"},
-		"status": {"active", "planned"},
+	rows := []map[string]any{
+		{"name": prefix + "-dryrun-site-1", "slug": prefix + "-dryrun-site-1", "status": "active"},
+		{"name": prefix + "-dryrun-site-2", "slug": prefix + "-dryrun-site-2", "status": "planned"},
 	}
-	path := runner.TempPath("validation_dryrun_sites.parquet")
-	if err := parquetutil.Create(cols, path); err != nil {
+	path := runner.TempPath("validation_dryrun_sites.jsonl.gz")
+	if err := jsonlutil.Create(rows, path, true); err != nil {
 		return err
 	}
 
@@ -181,13 +180,11 @@ func exampleValidationModes(ctx context.Context, c *turbobulk.Client, prefix str
 	fmt.Println("    - Use for migrations from trusted sources")
 
 	// Demonstrate with a site.
-	cols := map[string][]any{
-		"name":   {prefix + "-mode-test-1"},
-		"slug":   {prefix + "-mode-test-1"},
-		"status": {"active"},
+	rows := []map[string]any{
+		{"name": prefix + "-mode-test-1", "slug": prefix + "-mode-test-1", "status": "active"},
 	}
-	path := runner.TempPath("validation_mode_site.parquet")
-	if err := parquetutil.Create(cols, path); err != nil {
+	path := runner.TempPath("validation_mode_site.jsonl.gz")
+	if err := jsonlutil.Create(rows, path, true); err != nil {
 		return err
 	}
 
@@ -288,15 +285,15 @@ func exampleHandlingValidationErrors(ctx context.Context, c *turbobulk.Client, p
 	roleID, _ := runner.IntField(roleRow, "id")
 
 	// Create device with invalid data (site_id that doesn't exist).
-	cols := map[string][]any{
-		"name":           {prefix + "-invalid-device"},
-		"site_id":        {999999}, // Invalid site ID.
-		"device_type_id": {deviceTypeID},
-		"role_id":        {roleID},
-		"status":         {"active"},
-	}
-	path := runner.TempPath("validation_invalid_device.parquet")
-	if err := parquetutil.Create(cols, path); err != nil {
+	rows := []map[string]any{{
+		"name":           prefix + "-invalid-device",
+		"site_id":        999999, // Invalid site ID.
+		"device_type_id": deviceTypeID,
+		"role_id":        roleID,
+		"status":         "active",
+	}}
+	path := runner.TempPath("validation_invalid_device.jsonl.gz")
+	if err := jsonlutil.Create(rows, path, true); err != nil {
 		return err
 	}
 
@@ -442,8 +439,8 @@ func cleanup(ctx context.Context, c *turbobulk.Client, prefix string) error {
 		return nil
 	}
 
-	path := runner.TempPath("validation_cleanup_sites.parquet")
-	if err := parquetutil.CreatePK(siteIDs, path); err != nil {
+	path := runner.TempPath("validation_cleanup_sites.jsonl.gz")
+	if err := jsonlutil.CreatePK(siteIDs, path, true); err != nil {
 		return err
 	}
 
