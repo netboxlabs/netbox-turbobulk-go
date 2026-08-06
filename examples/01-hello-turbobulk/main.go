@@ -110,7 +110,7 @@ func cleanup(ctx context.Context, c *turbobulk.Client, prefix string) error {
 
 	ids := make([]int, 0, len(sites))
 	for _, site := range sites {
-		if id, ok := intField(site, "id"); ok {
+		if id, ok := runner.IntField(site, "id"); ok {
 			ids = append(ids, id)
 		}
 	}
@@ -127,16 +127,6 @@ func cleanup(ctx context.Context, c *turbobulk.Client, prefix string) error {
 	}
 	fmt.Printf("Deleted %s sites.\n", rowsAffected(result))
 	return nil
-}
-
-// intField reads a numeric field from a decoded REST object. JSON numbers
-// decode to float64, so a direct int assertion would always fail.
-func intField(m map[string]any, key string) (int, bool) {
-	v, ok := m[key].(float64)
-	if !ok {
-		return 0, false
-	}
-	return int(v), true
 }
 
 // rowsAffected reports how many rows a job affected, or "N/A" if the job

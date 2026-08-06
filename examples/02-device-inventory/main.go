@@ -215,11 +215,11 @@ func generateDevices(ref *refData, count int, prefix string) []map[string]any {
 
 // ids extracts the "id" field from every row, matching a Python list
 // comprehension over REST results. JSON numbers decode to float64, so this
-// goes through intField rather than an int type assertion.
+// goes through runner.IntField rather than an int type assertion.
 func ids(rows []map[string]any) []int {
 	out := make([]int, 0, len(rows))
 	for _, row := range rows {
-		if id, ok := intField(row, "id"); ok {
+		if id, ok := runner.IntField(row, "id"); ok {
 			out = append(out, id)
 		}
 	}
@@ -274,16 +274,6 @@ func cleanup(ctx context.Context, c *turbobulk.Client, prefix string) error {
 	}
 	fmt.Printf("Deleted %s devices.\n", rowsAffected(result))
 	return nil
-}
-
-// intField reads a numeric field from a decoded REST object. JSON numbers
-// decode to float64, so a direct int assertion would always fail.
-func intField(m map[string]any, key string) (int, bool) {
-	v, ok := m[key].(float64)
-	if !ok {
-		return 0, false
-	}
-	return int(v), true
 }
 
 // rowsAffected reports how many rows a job affected, or "N/A" if the job

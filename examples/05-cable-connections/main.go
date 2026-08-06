@@ -214,7 +214,7 @@ func createCablesAndTerminations(ctx context.Context, c *turbobulk.Client, pairs
 	labelToID := make(map[string]int, len(exportedCables))
 	for _, row := range exportedCables {
 		label, _ := row["label"].(string)
-		id, ok := intField(row, "id")
+		id, ok := runner.IntField(row, "id")
 		if label == "" || !ok {
 			continue
 		}
@@ -234,8 +234,8 @@ func createCablesAndTerminations(ctx context.Context, c *turbobulk.Client, pairs
 			continue
 		}
 
-		ifaceAID, _ := intField(ifaceA, "id")
-		ifaceBID, _ := intField(ifaceB, "id")
+		ifaceAID, _ := runner.IntField(ifaceA, "id")
+		ifaceBID, _ := runner.IntField(ifaceB, "id")
 
 		// A-side termination.
 		terminationRows = append(terminationRows, map[string]any{
@@ -287,16 +287,6 @@ func deviceName(iface map[string]any) string {
 func ifaceName(iface map[string]any) string {
 	name, _ := iface["name"].(string)
 	return name
-}
-
-// intField reads a numeric field from a decoded row. JSON numbers decode to
-// float64, so a direct int assertion would always fail.
-func intField(m map[string]any, key string) (int, bool) {
-	v, ok := m[key].(float64)
-	if !ok {
-		return 0, false
-	}
-	return int(v), true
 }
 
 // dataRowsAffected reports how many rows a job affected, defaulting to 0

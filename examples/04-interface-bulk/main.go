@@ -100,7 +100,7 @@ func run(ctx context.Context, c *turbobulk.Client, devicePrefix string, deviceLi
 	fmt.Printf("\nGenerating %d interfaces per device...\n", interfacesPerDevice)
 	var allInterfaces []map[string]any
 	for _, device := range devices {
-		deviceID, _ := intField(device, "id")
+		deviceID, _ := runner.IntField(device, "id")
 		deviceName, _ := device["name"].(string)
 		allInterfaces = append(allInterfaces, generateInterfacesForDevice(deviceID, deviceName, interfacesPerDevice, interfaceType)...)
 	}
@@ -136,7 +136,7 @@ func run(ctx context.Context, c *turbobulk.Client, devicePrefix string, deviceLi
 		fmt.Printf("Throughput:   %.0f interfaces/sec\n", throughput)
 	}
 
-	firstDeviceID, _ := intField(devices[0], "id")
+	firstDeviceID, _ := runner.IntField(devices[0], "id")
 	fmt.Printf("\nView interfaces at: %s/dcim/devices/%d/interfaces/\n", c.BaseURL, firstDeviceID)
 	return nil
 }
@@ -185,16 +185,6 @@ func generateInterfacesForDevice(deviceID int, deviceName string, numInterfaces 
 		})
 	}
 	return interfaces
-}
-
-// intField reads a numeric field from a decoded REST object. JSON numbers
-// decode to float64, so a direct int assertion would always fail.
-func intField(m map[string]any, key string) (int, bool) {
-	v, ok := m[key].(float64)
-	if !ok {
-		return 0, false
-	}
-	return int(v), true
 }
 
 // rowsAffected reports how many rows a job affected, or "N/A" if the job

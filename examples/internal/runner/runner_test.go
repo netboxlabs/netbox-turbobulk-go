@@ -232,6 +232,48 @@ func TestFatalJobFailedNilData(t *testing.T) {
 	}
 }
 
+func TestIntFieldWholeNumber(t *testing.T) {
+	id, ok := IntField(map[string]any{"id": float64(42)}, "id")
+	if !ok {
+		t.Fatal("ok = false, want true for a whole-number float64")
+	}
+	if id != 42 {
+		t.Errorf("id = %d, want 42", id)
+	}
+}
+
+func TestIntFieldMissingKey(t *testing.T) {
+	_, ok := IntField(map[string]any{"id": float64(42)}, "missing")
+	if ok {
+		t.Error("ok = true, want false for a missing key")
+	}
+}
+
+func TestIntFieldStringValue(t *testing.T) {
+	_, ok := IntField(map[string]any{"id": "42"}, "id")
+	if ok {
+		t.Error("ok = true, want false when the value is a string, not a float64")
+	}
+}
+
+func TestIntFieldNilValue(t *testing.T) {
+	_, ok := IntField(map[string]any{"id": nil}, "id")
+	if ok {
+		t.Error("ok = true, want false when the value is nil")
+	}
+}
+
+func TestIntFieldNonIntegralFloat(t *testing.T) {
+	// 1.5 cannot be an ID. IntField reports it as absent (ok = false) rather
+	// than truncating to 1, since silently swapping in a different, valid-
+	// looking ID would be worse than the caller noticing the field wasn't
+	// the whole number it expected.
+	id, ok := IntField(map[string]any{"id": 1.5}, "id")
+	if ok {
+		t.Errorf("ok = true (id = %d), want false for a non-integral float64", id)
+	}
+}
+
 func TestFatalJobFailedNilDataError(t *testing.T) {
 	if os.Getenv(fatalCaseEnv) == "nil-data-error" {
 		// Result.Data.Error is nil: Fatal must not dereference it.

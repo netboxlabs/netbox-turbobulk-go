@@ -216,7 +216,7 @@ func customFieldMap(v any) map[string]any {
 // report "(Verification step skipped: ...)" without aborting, matching the
 // Python's bare except around this optional step.
 func verify(ctx context.Context, c *turbobulk.Client, data []map[string]any) error {
-	id, _ := intField(data[0], "id")
+	id, _ := runner.IntField(data[0], "id")
 
 	result, err := c.Export(ctx, "dcim.site",
 		turbobulk.WithFilters(map[string]any{"id__in": []int{id}}),
@@ -243,16 +243,6 @@ func verify(ctx context.Context, c *turbobulk.Client, data []map[string]any) err
 	fmt.Printf("  Description: %v\n", row["description"])
 	fmt.Printf("  Custom fields: %v\n", row["custom_field_data"])
 	return nil
-}
-
-// intField reads a numeric field from a decoded row. JSON numbers decode to
-// float64, so a direct int assertion would always fail.
-func intField(m map[string]any, key string) (int, bool) {
-	v, ok := m[key].(float64)
-	if !ok {
-		return 0, false
-	}
-	return int(v), true
 }
 
 // rowsAffected reports how many rows a job affected, or "N/A" if the job
