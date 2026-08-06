@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"unicode/utf8"
 )
 
 // ErrTurboBulk is the sentinel that every error produced by this package
@@ -99,11 +100,17 @@ func (e *HTTPError) Error() string {
 // Unwrap reports ErrTurboBulk so errors.Is matches the package sentinel.
 func (e *HTTPError) Unwrap() error { return ErrTurboBulk }
 
-// truncate returns s unchanged if it is at most n bytes long, otherwise the
-// first n bytes followed by an ellipsis.
+// truncate returns s unchanged if it is at most n bytes long, otherwise a
+// prefix of at most n bytes followed by an ellipsis. The cut point backs up
+// to the nearest preceding UTF-8 rune boundary so a multi-byte character is
+// never split, keeping the result valid UTF-8.
 func truncate(s string, n int) string {
 	if len(s) <= n {
 		return s
 	}
-	return s[:n] + "..."
+	cut := n
+	for cut > 0 && !utf8.RuneStart(s[cut]) {
+		cut--
+	}
+	return s[:cut] + "..."
 }

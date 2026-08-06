@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"unicode/utf8"
 )
 
 func TestAllErrorsUnwrapToSentinel(t *testing.T) {
@@ -74,5 +75,59 @@ func TestJobFailedErrorCarriesResult(t *testing.T) {
 	err := &JobFailedError{Msg: "job failed", Result: res}
 	if err.Result.JobID != "abc" {
 		t.Errorf("Result.JobID = %q, want %q", err.Result.JobID, "abc")
+	}
+}
+
+func TestHTTPErrorBodyShortNotTruncated(t *testing.T) {
+	body := "short body text"
+	err := &HTTPError{StatusCode: 400, Status: "400 Bad Request", Body: []byte(body)}
+	got := err.Error()
+	if !strings.Contains(got, body) {
+		t.Errorf("Error() = %q, want body %q present", got, body)
+	}
+	if strings.Contains(got, "...") {
+		t.Errorf("Error() = %q, want no ellipsis for a short body", got)
+	}
+}
+
+func TestHTTPErrorBodyOverLimitTruncated(t *testing.T) {
+	body := strings.Repeat("x", 600)
+	err := &HTTPError{StatusCode: 500, Status: "500 Internal Server Error", Body: []byte(body)}
+	got := err.Error()
+	if !strings.HasSuffix(got, "...") {
+		t.Errorf("Error() = %q, want body truncated with an ellipsis suffix", got)
+	}
+	if strings.Contains(got, body) {
+		t.Error("Error() contains the full untruncated body")
+	}
+}
+
+func TestTruncateBoundary(t *testing.T) {
+	exactly512 := strings.Repeat("a", 512)
+	if got := truncate(exactly512, 512); got != exactly512 {
+		t.Errorf("truncate(<512 bytes>, 512) = %q, want the input unchanged", got)
+	}
+
+	over513 := strings.Repeat("a", 513)
+	want := strings.Repeat("a", 512) + "..."
+	if got := truncate(over513, 512); got != want {
+		t.Errorf("truncate(<513 bytes>, 512) = %q, want %q", got, want)
+	}
+}
+
+func TestTruncateIsRuneAware(t *testing.T) {
+	// "é" is a two-byte UTF-8 sequence (0xC3 0xA9). Positioning it so its
+	// first byte lands at index 511 puts its continuation byte exactly at
+	// the n=512 cut point, which would split the rune if truncate cut on a
+	// raw byte index instead of backing up to a rune boundary.
+	s := strings.Repeat("a", 511) + "é" + strings.Repeat("b", 100)
+
+	got := truncate(s, 512)
+
+	if !utf8.ValidString(got) {
+		t.Errorf("truncate(%q, 512) = %q, want valid UTF-8", s, got)
+	}
+	if !strings.HasSuffix(got, "...") {
+		t.Errorf("truncate(%q, 512) = %q, want an ellipsis suffix", s, got)
 	}
 }
