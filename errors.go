@@ -51,8 +51,13 @@ func (e *JobFailedError) Error() string { return e.Msg }
 // Unwrap reports ErrTurboBulk so errors.Is matches the package sentinel.
 func (e *JobFailedError) Unwrap() error { return ErrTurboBulk }
 
-// ValidationError reports a dry-run or pre-validation failure. Errors holds the
-// server's error entries, whose element shape the API does not specify.
+// ValidationError reports that a request could not be built or a response
+// could not be understood: a dry-run or pre-validation rejection from the
+// server, invalid client configuration, a request body that failed to
+// encode, or a response that was missing data or did not match the shape an
+// endpoint promises. Errors holds the server's error entries for a dry-run
+// or pre-validation rejection, whose element shape the API does not specify;
+// it is nil for the other cases.
 type ValidationError struct {
 	Msg    string
 	Errors []any

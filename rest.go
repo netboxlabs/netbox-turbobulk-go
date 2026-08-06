@@ -26,7 +26,11 @@ func (c *Client) RESTGet(ctx context.Context, endpoint string, params url.Values
 // maximum page size) and follows the "next" URL the API returns, extracting
 // its offset query parameter for the following request. params is copied
 // before limit/offset are added, so the caller's url.Values is left
-// untouched and safe to reuse across calls.
+// untouched and safe to reuse across calls. Pagination stops, returning what
+// has been collected so far, if the "next" URL is missing an offset or
+// repeats one already requested — guarding against a misbehaving server that
+// never advances, whether by holding at a constant offset or cycling among a
+// few.
 func (c *Client) RESTGetAll(ctx context.Context, endpoint string, params url.Values) ([]map[string]any, error) {
 	q := url.Values{}
 	for k, vs := range params {
@@ -37,11 +41,13 @@ func (c *Client) RESTGetAll(ctx context.Context, endpoint string, params url.Val
 	q.Set("limit", "1000")
 
 	var all []map[string]any
-	// prevOffset tracks the offset used for the request that is about to be
-	// made. If a response's "next" URL carries that same offset back to us,
-	// the server is not making progress and we stop rather than loop
-	// forever re-requesting the same page.
-	prevOffset := q.Get("offset")
+	// seenOffsets records every offset already requested. If a response's
+	// "next" URL carries an offset we've already used, the server is cycling
+	// (constant or otherwise repeating) rather than advancing, and we stop
+	// instead of looping forever re-requesting pages we've already seen.
+	// Memory is trivial: one short string per page, and a real paginated
+	// result set is bounded by its row count anyway.
+	seenOffsets := map[string]bool{q.Get("offset"): true}
 	for {
 		page, err := c.RESTGet(ctx, endpoint, q)
 		if err != nil {
@@ -65,10 +71,10 @@ func (c *Client) RESTGetAll(ctx context.Context, endpoint string, params url.Val
 			return all, nil
 		}
 		offset := parsed.Query().Get("offset")
-		if offset == "" || offset == prevOffset {
+		if offset == "" || seenOffsets[offset] {
 			return all, nil
 		}
-		prevOffset = offset
+		seenOffsets[offset] = true
 		q.Set("offset", offset)
 	}
 }

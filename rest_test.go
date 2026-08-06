@@ -6,8 +6,10 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/netboxlabs/turbobulk/internal/testutil"
 )
@@ -86,6 +88,131 @@ func TestRESTGetAllStopsOnEmptyNext(t *testing.T) {
 	}
 }
 
+func TestRESTGetAllHandlesLongAscendingSequence(t *testing.T) {
+	var srvURL string
+	nextOffset := map[string]string{"": "1000", "1000": "2000", "2000": "3000"}
+	const wantPages = 4 // offsets "", 1000, 2000, 3000
+
+	srv := testutil.NewServer(t, func(w http.ResponseWriter, r *http.Request) {
+		offset := r.URL.Query().Get("offset")
+		if next, ok := nextOffset[offset]; ok {
+			fmt.Fprintf(w, `{"results":[{"offset":%q}],"next":%q}`, offset,
+				srvURL+"/api/dcim/sites/?limit=1000&offset="+next)
+			return
+		}
+		if offset == "3000" {
+			w.Write([]byte(`{"results":[{"offset":"3000"}],"next":null}`))
+			return
+		}
+		t.Errorf("unexpected offset %q", offset)
+	})
+	srvURL = srv.URL
+	c := mustClient(t, srv.URL, "nbt_k.v")
+
+	got, err := c.RESTGetAll(context.Background(), "/api/dcim/sites/", nil)
+	if err != nil {
+		t.Fatalf("RESTGetAll: %v", err)
+	}
+	// A strictly ascending offset sequence must run to completion: the
+	// cycle guard must never fire early and silently truncate real results.
+	if len(got) != wantPages {
+		t.Fatalf("got %d results, want %d — one per page", len(got), wantPages)
+	}
+	if n := len(srv.Requests()); n != wantPages {
+		t.Errorf("made %d requests, want %d", n, wantPages)
+	}
+}
+
+func TestRESTGetAllStopsOnConstantOffsetCycle(t *testing.T) {
+	var srvURL string
+	srv := testutil.NewServer(t, func(w http.ResponseWriter, r *http.Request) {
+		// Every response reports the same next offset no matter what was
+		// requested — a server that never advances.
+		fmt.Fprintf(w, `{"results":[{"id":1}],"next":%q}`,
+			srvURL+"/api/dcim/sites/?limit=1000&offset=1000")
+	})
+	srvURL = srv.URL
+	c := mustClient(t, srv.URL, "nbt_k.v")
+
+	// Bounded so a regression that reintroduces the infinite loop fails the
+	// test quickly instead of hanging the run.
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+
+	got, err := c.RESTGetAll(ctx, "/api/dcim/sites/", nil)
+	if err != nil {
+		t.Fatalf("RESTGetAll: %v", err)
+	}
+	// Two requests are made (offset "" then "1000") before the repeated
+	// offset "1000" is caught; both pages' results are kept.
+	if len(got) != 2 {
+		t.Errorf("got %d results, want 2", len(got))
+	}
+	if n := len(srv.Requests()); n != 2 {
+		t.Errorf("made %d requests, want 2 (initial + one repeat before the cycle is caught)", n)
+	}
+}
+
+func TestRESTGetAllStopsOnAlternatingOffsetCycle(t *testing.T) {
+	var srvURL string
+	srv := testutil.NewServer(t, func(w http.ResponseWriter, r *http.Request) {
+		// Ping-pongs between offset 0 and 1000 forever: offset=0 -> 1000 ->
+		// 0 -> 1000 -> ... A single-previous-offset check would never catch
+		// this; a set of every offset seen does.
+		offset := r.URL.Query().Get("offset")
+		next := "1000"
+		if offset == "1000" {
+			next = "0"
+		}
+		fmt.Fprintf(w, `{"results":[{"offset":%q}],"next":%q}`, offset,
+			srvURL+"/api/dcim/sites/?limit=1000&offset="+next)
+	})
+	srvURL = srv.URL
+	c := mustClient(t, srv.URL, "nbt_k.v")
+
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+
+	got, err := c.RESTGetAll(ctx, "/api/dcim/sites/", url.Values{"offset": {"0"}})
+	if err != nil {
+		t.Fatalf("RESTGetAll: %v", err)
+	}
+	// offset=0 -> request, next says 1000 (new, continue) -> request,
+	// next says 0 again (already seen) -> stop. Two requests total.
+	if n := len(srv.Requests()); n != 2 {
+		t.Errorf("made %d requests, want the offset cycle (0 -> 1000 -> 0 -> ...) caught after 2", n)
+	}
+	if len(got) != 2 {
+		t.Errorf("got %d results, want 2", len(got))
+	}
+}
+
+func TestRESTGetAllDoesNotMutateCallerParams(t *testing.T) {
+	srv := testutil.NewServer(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte(`{"results":[{"id":1}],"next":""}`))
+	})
+	c := mustClient(t, srv.URL, "nbt_k.v")
+
+	params := url.Values{"name": {"nyc"}}
+	want := url.Values{"name": {"nyc"}}
+
+	if _, err := c.RESTGetAll(context.Background(), "/api/dcim/sites/", params); err != nil {
+		t.Fatalf("RESTGetAll (1st call): %v", err)
+	}
+	if !reflect.DeepEqual(params, want) {
+		t.Fatalf("params mutated after 1st call: got %v, want %v", params, want)
+	}
+
+	// A second call with the *same* map must not see any limit/offset that
+	// leaked in from the first call.
+	if _, err := c.RESTGetAll(context.Background(), "/api/dcim/sites/", params); err != nil {
+		t.Fatalf("RESTGetAll (2nd call): %v", err)
+	}
+	if !reflect.DeepEqual(params, want) {
+		t.Errorf("params mutated after 2nd call: got %v, want %v", params, want)
+	}
+}
+
 func TestContentTypeIDReturnsFirstMatch(t *testing.T) {
 	srv := testutil.NewServer(t, func(w http.ResponseWriter, r *http.Request) {
 		w.Write([]byte(`{"results":[{"id":42,"app_label":"dcim","model":"interface"}]}`))
@@ -124,5 +251,34 @@ func TestContentTypeIDNotFound(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "dcim.nonexistent") {
 		t.Errorf("error = %q, want it to name the missing type", err)
+	}
+}
+
+func TestContentTypeIDMalformedResponses(t *testing.T) {
+	tests := []struct {
+		name string
+		body string
+	}{
+		{"results key absent", `{"count": 0}`},
+		{"results not an array", `{"results": "oops"}`},
+		{"result element not an object", `{"results": [42]}`},
+		{"id missing from result", `{"results": [{"app_label": "dcim", "model": "interface"}]}`},
+		{"id not numeric", `{"results": [{"id": "abc"}]}`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			srv := testutil.NewServer(t, func(w http.ResponseWriter, r *http.Request) {
+				w.Write([]byte(tt.body))
+			})
+			c := mustClient(t, srv.URL, "nbt_k.v")
+
+			got, err := c.ContentTypeID(context.Background(), "dcim", "interface")
+			if err == nil {
+				t.Fatalf("ContentTypeID succeeded with a malformed response, got id %d", got)
+			}
+			if !errors.Is(err, ErrTurboBulk) {
+				t.Errorf("error does not unwrap to ErrTurboBulk: %v", err)
+			}
+		})
 	}
 }
