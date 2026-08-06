@@ -1,0 +1,350 @@
+package turbobulk
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/netboxlabs/turbobulk/internal/testutil"
+)
+
+func TestExportSendsJSONBodyWithDefaults(t *testing.T) {
+	srv := testutil.NewServer(t, func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		w.Write([]byte(`{"cached":false,"data_changed":true}`))
+	})
+	c := mustClient(t, srv.URL, "nbt_k.v")
+
+	_, err := c.Export(context.Background(), "dcim.device", WithCheckCacheOnly())
+	if err != nil {
+		t.Fatalf("Export: %v", err)
+	}
+
+	rec := srv.Last(t)
+	if rec.Method != http.MethodPost {
+		t.Errorf("method = %q, want POST", rec.Method)
+	}
+	if ct := rec.Header.Get("Content-Type"); ct != "application/json" {
+		t.Errorf("Content-Type = %q, want application/json", ct)
+	}
+	var body map[string]any
+	if err := json.Unmarshal(rec.Body, &body); err != nil {
+		t.Fatalf("body is not JSON: %v", err)
+	}
+	if body["model"] != "dcim.device" {
+		t.Errorf("body[model] = %v", body["model"])
+	}
+	if body["format"] != "jsonl" {
+		t.Errorf("body[format] = %v, want jsonl", body["format"])
+	}
+	if body["include_custom_fields"] != true {
+		t.Errorf("body[include_custom_fields] = %v, want true", body["include_custom_fields"])
+	}
+	if body["include_tags"] != true {
+		t.Errorf("body[include_tags] = %v, want true", body["include_tags"])
+	}
+}
+
+func TestExportHandles304NotModified(t *testing.T) {
+	srv := testutil.NewServer(t, func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusNotModified)
+	})
+	c := mustClient(t, srv.URL, "nbt_k.v")
+
+	got, err := c.Export(context.Background(), "dcim.device", WithClientCacheKey("abc"))
+	if err != nil {
+		t.Fatalf("304 became an error: %v", err)
+	}
+	if got.StatusCode != http.StatusNotModified {
+		t.Errorf("StatusCode = %d, want 304", got.StatusCode)
+	}
+	if !got.Cached {
+		t.Error("Cached = false, want true for a 304")
+	}
+}
+
+func TestExportCacheHitDownloadsFile(t *testing.T) {
+	var srv *testutil.Server
+	srv = testutil.NewServer(t, func(w http.ResponseWriter, r *http.Request) {
+		if strings.Contains(r.URL.Path, "/cache/") {
+			w.Write([]byte("cached rows"))
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+		w.Write([]byte(`{"cached":true,"cache_key":"k1","row_count":7,
+			"download_url":"/api/plugins/turbobulk/cache/k1/download/"}`))
+	})
+	c := mustClient(t, srv.URL, "nbt_k.v")
+
+	out := filepath.Join(t.TempDir(), "export.jsonl.gz")
+	got, err := c.Export(context.Background(), "dcim.device", WithOutputPath(out))
+	if err != nil {
+		t.Fatalf("Export: %v", err)
+	}
+	if !got.Cached || got.RowCount != 7 {
+		t.Errorf("Cached=%v RowCount=%d", got.Cached, got.RowCount)
+	}
+	if got.Path != out {
+		t.Errorf("Path = %q, want %q", got.Path, out)
+	}
+	data, err := os.ReadFile(out)
+	if err != nil {
+		t.Fatalf("read downloaded file: %v", err)
+	}
+	if string(data) != "cached rows" {
+		t.Errorf("downloaded content = %q", data)
+	}
+}
+
+func TestExportCacheMissPollsThenDownloads(t *testing.T) {
+	srv := testutil.NewServer(t, func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/download/"):
+			w.Write([]byte("fresh rows"))
+		case strings.Contains(r.URL.Path, "/jobs/"):
+			w.Write([]byte(`{"job_id":"j1","status":"completed","data":{"rows_affected":5}}`))
+		default:
+			w.WriteHeader(http.StatusAccepted)
+			w.Write([]byte(`{"job_id":"j1","status":"pending","cached":false}`))
+		}
+	})
+	c := mustClient(t, srv.URL, "nbt_k.v")
+
+	out := filepath.Join(t.TempDir(), "export.jsonl.gz")
+	got, err := c.Export(context.Background(), "dcim.device",
+		WithOutputPath(out), WithPollInterval(time.Millisecond))
+	if err != nil {
+		t.Fatalf("Export: %v", err)
+	}
+	if got.Cached {
+		t.Error("Cached = true, want false on a cache miss")
+	}
+	data, _ := os.ReadFile(out)
+	if string(data) != "fresh rows" {
+		t.Errorf("downloaded content = %q", data)
+	}
+}
+
+func TestExportDownloadURLPrecedence(t *testing.T) {
+	cases := []struct {
+		name     string
+		jobBody  string
+		wantPath string
+	}{
+		{
+			"topLevelDownloadURL",
+			`{"job_id":"j1","status":"completed","download_url":"/top/level/","data":{"file_url":"/data/level/"}}`,
+			"/top/level/",
+		},
+		{
+			"dataFileURL",
+			`{"job_id":"j1","status":"completed","data":{"file_url":"/data/level/"}}`,
+			"/data/level/",
+		},
+		{
+			"constructedFallback",
+			`{"job_id":"j1","status":"completed","data":{}}`,
+			"/api/plugins/turbobulk/jobs/j1/download/",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var downloadPath string
+			srv := testutil.NewServer(t, func(w http.ResponseWriter, r *http.Request) {
+				switch {
+				case strings.Contains(r.URL.Path, "/jobs/") && !strings.HasSuffix(r.URL.Path, "/download/"):
+					w.Write([]byte(tc.jobBody))
+				case r.URL.Path == "/api/plugins/turbobulk/export/":
+					w.WriteHeader(http.StatusAccepted)
+					w.Write([]byte(`{"job_id":"j1","status":"pending"}`))
+				default:
+					downloadPath = r.URL.Path
+					w.Write([]byte("x"))
+				}
+			})
+			c := mustClient(t, srv.URL, "nbt_k.v")
+
+			out := filepath.Join(t.TempDir(), "e.jsonl.gz")
+			if _, err := c.Export(context.Background(), "dcim.device",
+				WithOutputPath(out), WithPollInterval(time.Millisecond)); err != nil {
+				t.Fatalf("Export: %v", err)
+			}
+			if downloadPath != tc.wantPath {
+				t.Errorf("downloaded from %q, want %q", downloadPath, tc.wantPath)
+			}
+		})
+	}
+}
+
+func TestExportNon2xxIsHTTPError(t *testing.T) {
+	srv := testutil.NewServer(t, func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusInternalServerError)
+		w.Write([]byte(`{"detail":"boom"}`))
+	})
+	c := mustClient(t, srv.URL, "nbt_k.v")
+
+	_, err := c.Export(context.Background(), "dcim.device")
+	if err == nil {
+		t.Fatal("Export succeeded on a 500, want an error")
+	}
+	var httpErr *HTTPError
+	if !errors.As(err, &httpErr) || httpErr.StatusCode != 500 {
+		t.Errorf("error = %v, want *HTTPError with 500", err)
+	}
+}
+
+func TestExportWithNoWaitReturnsSubmitResponseWithoutDownloading(t *testing.T) {
+	srv := testutil.NewServer(t, func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusAccepted)
+		w.Write([]byte(`{"job_id":"j1","status":"pending","cached":false}`))
+	})
+	c := mustClient(t, srv.URL, "nbt_k.v")
+
+	got, err := c.Export(context.Background(), "dcim.device", WithNoWait())
+	if err != nil {
+		t.Fatalf("Export: %v", err)
+	}
+	if got.JobID != "j1" {
+		t.Errorf("JobID = %q, want j1", got.JobID)
+	}
+	if got.Path != "" {
+		t.Errorf("Path = %q, want empty — WithNoWait must not download", got.Path)
+	}
+	if n := len(srv.Requests()); n != 1 {
+		t.Errorf("made %d requests, want 1 (no poll, no download)", n)
+	}
+}
+
+func TestDownloadFollowsRedirectWithoutAuthHeader(t *testing.T) {
+	var presignedAuth string
+	var presignedHit bool
+	storage := testutil.NewServer(t, func(w http.ResponseWriter, r *http.Request) {
+		presignedHit = true
+		presignedAuth = r.Header.Get("Authorization")
+		w.Write([]byte("real file data"))
+	})
+
+	srv := testutil.NewServer(t, func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, storage.URL+"/bucket/file.jsonl.gz?sig=abc", http.StatusFound)
+	})
+	c := mustClient(t, srv.URL, "nbt_k.v")
+
+	out := filepath.Join(t.TempDir(), "d.jsonl.gz")
+	got, err := c.downloadExportFile(context.Background(),
+		c.apiBase()+"/jobs/123/download/", out, "jsonl")
+	if err != nil {
+		t.Fatalf("downloadExportFile: %v", err)
+	}
+
+	if !presignedHit {
+		t.Fatal("redirect was not followed")
+	}
+	if presignedAuth != "" {
+		t.Errorf("presigned URL received Authorization=%q, want none", presignedAuth)
+	}
+	data, _ := os.ReadFile(got)
+	if string(data) != "real file data" {
+		t.Errorf("content = %q", data)
+	}
+}
+
+func TestDownloadDirect200WritesFile(t *testing.T) {
+	srv := testutil.NewServer(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte("local file bytes"))
+	})
+	c := mustClient(t, srv.URL, "nbt_k.v")
+
+	out := filepath.Join(t.TempDir(), "d.jsonl.gz")
+	got, err := c.downloadExportFile(context.Background(), srv.URL+"/f", out, "jsonl")
+	if err != nil {
+		t.Fatalf("downloadExportFile: %v", err)
+	}
+	data, _ := os.ReadFile(got)
+	if string(data) != "local file bytes" {
+		t.Errorf("content = %q", data)
+	}
+}
+
+func TestDownloadRelativeURLPrependsBaseURL(t *testing.T) {
+	var gotPath string
+	srv := testutil.NewServer(t, func(w http.ResponseWriter, r *http.Request) {
+		gotPath = r.URL.Path
+		w.Write([]byte("data"))
+	})
+	c := mustClient(t, srv.URL, "nbt_k.v")
+
+	out := filepath.Join(t.TempDir(), "d.jsonl.gz")
+	if _, err := c.downloadExportFile(context.Background(),
+		"/api/plugins/turbobulk/jobs/123/download/", out, "jsonl"); err != nil {
+		t.Fatalf("downloadExportFile: %v", err)
+	}
+	if gotPath != "/api/plugins/turbobulk/jobs/123/download/" {
+		t.Errorf("path = %q; the relative URL was not resolved against BaseURL", gotPath)
+	}
+}
+
+func TestDownloadErrorPropagates(t *testing.T) {
+	srv := testutil.NewServer(t, func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusNotFound)
+		w.Write([]byte(`{"detail":"no such job"}`))
+	})
+	c := mustClient(t, srv.URL, "nbt_k.v")
+
+	out := filepath.Join(t.TempDir(), "d.jsonl.gz")
+	_, err := c.downloadExportFile(context.Background(), srv.URL+"/missing", out, "jsonl")
+	if err == nil {
+		t.Fatal("downloadExportFile succeeded on a 404")
+	}
+	var httpErr *HTTPError
+	if !errors.As(err, &httpErr) || httpErr.StatusCode != 404 {
+		t.Errorf("error = %v, want *HTTPError with 404", err)
+	}
+}
+
+func TestDownloadTempFileSuffixByFormat(t *testing.T) {
+	srv := testutil.NewServer(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte("x"))
+	})
+	c := mustClient(t, srv.URL, "nbt_k.v")
+
+	for format, suffix := range map[string]string{"jsonl": ".jsonl.gz", "parquet": ".parquet"} {
+		got, err := c.downloadExportFile(context.Background(), srv.URL+"/f", "", format)
+		if err != nil {
+			t.Fatalf("downloadExportFile(%s): %v", format, err)
+		}
+		defer os.Remove(got)
+		if !strings.HasSuffix(got, suffix) {
+			t.Errorf("format %s produced %q, want suffix %q", format, got, suffix)
+		}
+	}
+}
+
+func TestCheckExportCacheDoesNotDownload(t *testing.T) {
+	srv := testutil.NewServer(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte(`{"cached":true,"cache_key":"k1","download_url":"/should/not/be/fetched/"}`))
+	})
+	c := mustClient(t, srv.URL, "nbt_k.v")
+
+	got, err := c.CheckExportCache(context.Background(), "dcim.device")
+	if err != nil {
+		t.Fatalf("CheckExportCache: %v", err)
+	}
+	if got.Path != "" {
+		t.Errorf("Path = %q, want empty — CheckExportCache must not download", got.Path)
+	}
+	if n := len(srv.Requests()); n != 1 {
+		t.Errorf("made %d requests, want 1", n)
+	}
+
+	var body map[string]any
+	json.Unmarshal(srv.Last(t).Body, &body)
+	if body["check_cache_only"] != true {
+		t.Errorf("body[check_cache_only] = %v, want true", body["check_cache_only"])
+	}
+}
