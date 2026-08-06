@@ -358,18 +358,3 @@ func WithOperationLabel(label string) WaitOption {
 func WithOptionalFields() TemplateOption {
 	return templateOpt(func(r *request) { r.includeOptional = true })
 }
-
-// Progress reports a job status change to a callback installed by
-// WithProgress.
-type Progress struct {
-	// Operation is a human-readable label such as "insert dcim.site".
-	Operation string
-	// JobID is the identifier of the job this event reports on.
-	JobID string
-	// Status is the job's current status, e.g. "pending", "running", "done".
-	Status string
-	// Elapsed is the time since polling for this job began.
-	Elapsed time.Duration
-	// Result is set only on the terminal event.
-	Result *JobResult
-}
