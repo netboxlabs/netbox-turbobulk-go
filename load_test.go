@@ -1,0 +1,359 @@
+package turbobulk
+
+import (
+	"context"
+	"errors"
+	"io"
+	"mime"
+	"mime/multipart"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/netboxlabs/turbobulk/internal/testutil"
+)
+
+// parseMultipart decodes a recorded multipart body into repeated form values
+// and the uploaded file's name and contents.
+func parseMultipart(t *testing.T, rec testutil.Recorded) (map[string][]string, string, []byte) {
+	t.Helper()
+	_, params, err := mime.ParseMediaType(rec.Header.Get("Content-Type"))
+	if err != nil {
+		t.Fatalf("parse Content-Type: %v", err)
+	}
+	mr := multipart.NewReader(strings.NewReader(string(rec.Body)), params["boundary"])
+	form, err := mr.ReadForm(1 << 20)
+	if err != nil {
+		t.Fatalf("read multipart form: %v", err)
+	}
+	fields := map[string][]string{}
+	for k, v := range form.Value {
+		fields[k] = v
+	}
+	var name string
+	var content []byte
+	if fhs := form.File["file"]; len(fhs) > 0 {
+		name = fhs[0].Filename
+		f, err := fhs[0].Open()
+		if err != nil {
+			t.Fatalf("open uploaded file: %v", err)
+		}
+		defer f.Close()
+		// A single Read is not guaranteed to fill the buffer (io.Reader's
+		// contract permits short reads), so use io.ReadAll rather than one
+		// f.Read(buf) call to avoid flaky truncated reads.
+		content, err = io.ReadAll(f)
+		if err != nil {
+			t.Fatalf("read uploaded file: %v", err)
+		}
+	}
+	return fields, name, content
+}
+
+func writeTempData(t *testing.T, name, content string) string {
+	t.Helper()
+	p := filepath.Join(t.TempDir(), name)
+	if err := os.WriteFile(p, []byte(content), 0o600); err != nil {
+		t.Fatalf("write temp data: %v", err)
+	}
+	return p
+}
+
+// jobServer answers the submit endpoint with a job id and the status endpoint
+// with a completed job.
+func jobServer(t *testing.T) (*testutil.Server, *Client) {
+	t.Helper()
+	srv := testutil.NewServer(t, func(w http.ResponseWriter, r *http.Request) {
+		if strings.Contains(r.URL.Path, "/jobs/") {
+			w.Write([]byte(`{"job_id":"j1","status":"completed","data":{"rows_affected":3}}`))
+			return
+		}
+		w.WriteHeader(http.StatusAccepted)
+		w.Write([]byte(`{"job_id":"j1","status":"pending"}`))
+	})
+	return srv, mustClient(t, srv.URL, "nbt_k.v")
+}
+
+func TestLoadSendsDefaultFormFields(t *testing.T) {
+	srv, c := jobServer(t)
+	path := writeTempData(t, "sites.jsonl", `{"name":"s1"}`+"\n")
+
+	if _, err := c.Load(context.Background(), "dcim.site", path, WithPollInterval(time.Millisecond)); err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+
+	fields, filename, content := parseMultipart(t, srv.Requests()[0])
+	want := map[string]string{
+		"model":             "dcim.site",
+		"mode":              "insert",
+		"validation_mode":   "auto",
+		"create_changelogs": "true",
+	}
+	for k, v := range want {
+		if got := fields[k]; len(got) != 1 || got[0] != v {
+			t.Errorf("form[%q] = %v, want [%q]", k, got, v)
+		}
+	}
+	if _, ok := fields["dry_run"]; ok {
+		t.Error("dry_run present when not requested")
+	}
+	if _, ok := fields["apply_save_hooks"]; ok {
+		t.Error("apply_save_hooks present when not requested")
+	}
+	if filename != "sites.jsonl" {
+		t.Errorf("uploaded filename = %q, want sites.jsonl", filename)
+	}
+	if string(content) != `{"name":"s1"}`+"\n" {
+		t.Errorf("uploaded content = %q", content)
+	}
+}
+
+func TestLoadPostsToLoadEndpoint(t *testing.T) {
+	srv, c := jobServer(t)
+	path := writeTempData(t, "d.jsonl", "{}\n")
+
+	if _, err := c.Load(context.Background(), "dcim.site", path, WithPollInterval(time.Millisecond)); err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if p := srv.Requests()[0].Path; p != "/api/plugins/turbobulk/load/" {
+		t.Errorf("path = %q", p)
+	}
+}
+
+func TestLoadConflictFieldsAreRepeatedOnTheWire(t *testing.T) {
+	srv, c := jobServer(t)
+	path := writeTempData(t, "d.jsonl", "{}\n")
+
+	_, err := c.Load(context.Background(), "dcim.device", path,
+		WithMode("upsert"),
+		WithConflictFields("name", "site_id"),
+		WithPollInterval(time.Millisecond),
+	)
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+
+	fields, _, _ := parseMultipart(t, srv.Requests()[0])
+	got := fields["conflict_fields"]
+	if len(got) != 2 || got[0] != "name" || got[1] != "site_id" {
+		t.Fatalf("conflict_fields = %v, want [name site_id] as separate entries", got)
+	}
+	for _, v := range got {
+		if strings.Contains(v, ",") {
+			t.Errorf("conflict_fields entry %q is comma-joined", v)
+		}
+	}
+}
+
+func TestLoadConflictConstraint(t *testing.T) {
+	srv, c := jobServer(t)
+	path := writeTempData(t, "d.jsonl", "{}\n")
+
+	_, err := c.Load(context.Background(), "dcim.device", path,
+		WithMode("upsert"),
+		WithConflictConstraint("dcim_device_unique_name_site"),
+		WithPollInterval(time.Millisecond),
+	)
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	fields, _, _ := parseMultipart(t, srv.Requests()[0])
+	if got := fields["conflict_constraint"]; len(got) != 1 || got[0] != "dcim_device_unique_name_site" {
+		t.Errorf("conflict_constraint = %v", got)
+	}
+}
+
+func TestLoadApplySaveHooks(t *testing.T) {
+	cases := []struct {
+		name string
+		opts []LoadOption
+		want string // "" means the field must be absent
+	}{
+		{"true", []LoadOption{WithApplySaveHooks(true)}, "true"},
+		{"false", []LoadOption{WithApplySaveHooks(false)}, "false"},
+		{"omitted", nil, ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			srv, c := jobServer(t)
+			path := writeTempData(t, "d.jsonl", "{}\n")
+
+			opts := append(tc.opts, WithPollInterval(time.Millisecond))
+			if _, err := c.Load(context.Background(), "dcim.device", path, opts...); err != nil {
+				t.Fatalf("Load: %v", err)
+			}
+			fields, _, _ := parseMultipart(t, srv.Requests()[0])
+			got, present := fields["apply_save_hooks"]
+			if tc.want == "" {
+				if present {
+					t.Errorf("apply_save_hooks = %v, want absent", got)
+				}
+				return
+			}
+			if !present || got[0] != tc.want {
+				t.Errorf("apply_save_hooks = %v, want [%q]", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestLoadPostHooksAreJSONEncoded(t *testing.T) {
+	srv, c := jobServer(t)
+	path := writeTempData(t, "d.jsonl", "{}\n")
+
+	_, err := c.Load(context.Background(), "dcim.device", path,
+		WithPostHooks(map[string]bool{"fix_counters": false}),
+		WithPollInterval(time.Millisecond),
+	)
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	fields, _, _ := parseMultipart(t, srv.Requests()[0])
+	got := fields["post_hooks"]
+	if len(got) != 1 || !strings.Contains(got[0], `"fix_counters":false`) {
+		t.Errorf("post_hooks = %v, want JSON-encoded", got)
+	}
+}
+
+func TestDeletePostHooksAreJSONEncoded(t *testing.T) {
+	srv, c := jobServer(t)
+	path := writeTempData(t, "ids.jsonl", `{"id":1}`+"\n")
+
+	_, err := c.Delete(context.Background(), "dcim.device", path,
+		WithPostHooks(map[string]bool{"fix_counters": false}),
+		WithPollInterval(time.Millisecond),
+	)
+	if err != nil {
+		t.Fatalf("Delete: %v", err)
+	}
+	fields, _, _ := parseMultipart(t, srv.Requests()[0])
+	got := fields["post_hooks"]
+	if len(got) != 1 || !strings.Contains(got[0], `"fix_counters":false`) {
+		t.Errorf("post_hooks = %v, want JSON-encoded on delete too", got)
+	}
+}
+
+func TestLoadDryRunSetsFieldAndLabel(t *testing.T) {
+	srv, c := jobServer(t)
+	path := writeTempData(t, "d.jsonl", "{}\n")
+
+	var labels []string
+	_, err := c.Load(context.Background(), "dcim.site", path,
+		WithDryRun(),
+		WithPollInterval(time.Millisecond),
+		WithProgress(func(p Progress) { labels = append(labels, p.Operation) }),
+	)
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+
+	fields, _, _ := parseMultipart(t, srv.Requests()[0])
+	if got := fields["dry_run"]; len(got) != 1 || got[0] != "true" {
+		t.Errorf("dry_run = %v, want [true]", got)
+	}
+	if len(labels) == 0 || !strings.Contains(labels[0], "dry-run") {
+		t.Errorf("operation label = %v, want it to contain \"dry-run\"", labels)
+	}
+}
+
+func TestValidateForcesDryRun(t *testing.T) {
+	srv, c := jobServer(t)
+	path := writeTempData(t, "d.jsonl", "{}\n")
+
+	_, err := c.Validate(context.Background(), "dcim.device", path,
+		WithMode("upsert"),
+		WithConflictFields("name", "site"),
+		WithPollInterval(time.Millisecond),
+	)
+	if err != nil {
+		t.Fatalf("Validate: %v", err)
+	}
+
+	fields, _, _ := parseMultipart(t, srv.Requests()[0])
+	if got := fields["dry_run"]; len(got) != 1 || got[0] != "true" {
+		t.Errorf("dry_run = %v, want [true]", got)
+	}
+	if got := fields["mode"]; len(got) != 1 || got[0] != "upsert" {
+		t.Errorf("mode = %v, want [upsert] — options must reach the request", got)
+	}
+	if got := fields["conflict_fields"]; len(got) != 2 {
+		t.Errorf("conflict_fields = %v, want 2 entries", got)
+	}
+}
+
+func TestDeleteSendsDefaultsAndKeyFields(t *testing.T) {
+	srv, c := jobServer(t)
+	path := writeTempData(t, "ids.jsonl", `{"id":1}`+"\n")
+
+	_, err := c.Delete(context.Background(), "dcim.device", path,
+		WithKeyFields("name", "site_id"),
+		WithPollInterval(time.Millisecond),
+	)
+	if err != nil {
+		t.Fatalf("Delete: %v", err)
+	}
+
+	if p := srv.Requests()[0].Path; p != "/api/plugins/turbobulk/delete/" {
+		t.Errorf("path = %q", p)
+	}
+	fields, _, _ := parseMultipart(t, srv.Requests()[0])
+	if got := fields["cascade_nullable_fks"]; len(got) != 1 || got[0] != "true" {
+		t.Errorf("cascade_nullable_fks = %v, want [true]", got)
+	}
+	if got := fields["create_changelogs"]; len(got) != 1 || got[0] != "true" {
+		t.Errorf("create_changelogs = %v, want [true]", got)
+	}
+	if got := fields["key_fields"]; len(got) != 2 {
+		t.Fatalf("key_fields = %v, want 2 separate entries", got)
+	}
+	if _, ok := fields["dry_run"]; ok {
+		t.Error("dry_run present when not requested")
+	}
+}
+
+func TestDeleteDryRun(t *testing.T) {
+	srv, c := jobServer(t)
+	path := writeTempData(t, "ids.jsonl", `{"id":1}`+"\n")
+
+	if _, err := c.Delete(context.Background(), "dcim.site", path, WithDryRun(), WithPollInterval(time.Millisecond)); err != nil {
+		t.Fatalf("Delete: %v", err)
+	}
+	fields, _, _ := parseMultipart(t, srv.Requests()[0])
+	if got := fields["dry_run"]; len(got) != 1 || got[0] != "true" {
+		t.Errorf("dry_run = %v, want [true]", got)
+	}
+}
+
+func TestLoadWithNoWaitSkipsPolling(t *testing.T) {
+	srv, c := jobServer(t)
+	path := writeTempData(t, "d.jsonl", "{}\n")
+
+	got, err := c.Load(context.Background(), "dcim.site", path, WithNoWait())
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if got.Status != "pending" {
+		t.Errorf("Status = %q, want the unpolled submit response", got.Status)
+	}
+	if n := len(srv.Requests()); n != 1 {
+		t.Errorf("made %d requests, want 1 (no polling)", n)
+	}
+}
+
+func TestLoadMissingFileFails(t *testing.T) {
+	_, c := jobServer(t)
+
+	_, err := c.Load(context.Background(), "dcim.site", "/nonexistent/path.jsonl")
+	if err == nil {
+		t.Fatal("Load succeeded with a missing file")
+	}
+	if !errors.Is(err, ErrTurboBulk) {
+		t.Errorf("error does not unwrap to ErrTurboBulk: %v", err)
+	}
+	if !strings.Contains(err.Error(), "not found") {
+		t.Errorf("error = %q, want it to mention the missing file", err)
+	}
+}
