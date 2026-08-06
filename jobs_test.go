@@ -92,28 +92,63 @@ func TestWaitForJobReportsProgressOnStatusChangeOnly(t *testing.T) {
 	}
 }
 
+// TestWaitForJobTerminalErrorStatuses covers the full three-tier message
+// precedence (data.error.message, then the top-level error string, then
+// "Unknown error") for both server spellings of a terminal failure status.
 func TestWaitForJobTerminalErrorStatuses(t *testing.T) {
 	for _, status := range []string{"errored", "failed"} {
 		t.Run(status, func(t *testing.T) {
-			body := fmt.Sprintf(`{"job_id":"j1","status":%q,"data":{"error":{"message":"FK violation"}}}`, status)
-			srv := testutil.NewServer(t, func(w http.ResponseWriter, r *http.Request) {
-				w.Write([]byte(body))
+			t.Run("data_error_message_wins", func(t *testing.T) {
+				body := fmt.Sprintf(`{"job_id":"j1","status":%q,"error":"top-level should be ignored","data":{"error":{"message":"FK violation"}}}`, status)
+				jf := waitForJobFailure(t, body)
+				if jf.Result == nil || jf.Result.JobID != "j1" {
+					t.Error("JobFailedError did not carry the job result")
+				}
+				if !strings.Contains(jf.Error(), "FK violation") {
+					t.Errorf("error = %q, want the data.error.message text", jf.Error())
+				}
+				if strings.Contains(jf.Error(), "top-level should be ignored") {
+					t.Errorf("error = %q, data.error.message should take precedence over the top-level error", jf.Error())
+				}
 			})
-			c := mustClient(t, srv.URL, "nbt_k.v")
 
-			_, err := c.WaitForJob(context.Background(), "j1", WithPollInterval(time.Millisecond))
-			var jf *JobFailedError
-			if !errors.As(err, &jf) {
-				t.Fatalf("error is %T, want *JobFailedError: %v", err, err)
-			}
-			if jf.Result == nil || jf.Result.JobID != "j1" {
-				t.Error("JobFailedError did not carry the job result")
-			}
-			if !strings.Contains(jf.Error(), "FK violation") {
-				t.Errorf("error = %q, want the server message", jf.Error())
-			}
+			t.Run("falls_back_to_top_level_error", func(t *testing.T) {
+				body := fmt.Sprintf(`{"job_id":"j1","status":%q,"error":"top-level boom"}`, status)
+				jf := waitForJobFailure(t, body)
+				if !strings.Contains(jf.Error(), "top-level boom") {
+					t.Errorf("error = %q, want the top-level error string", jf.Error())
+				}
+				if strings.Contains(jf.Error(), "Unknown error") {
+					t.Errorf("error = %q, should not fall back to \"Unknown error\" when a top-level error string is present", jf.Error())
+				}
+			})
+
+			t.Run("falls_back_to_unknown_error", func(t *testing.T) {
+				body := fmt.Sprintf(`{"job_id":"j1","status":%q}`, status)
+				jf := waitForJobFailure(t, body)
+				if !strings.Contains(jf.Error(), "Unknown error") {
+					t.Errorf("error = %q, want \"Unknown error\"", jf.Error())
+				}
+			})
 		})
 	}
+}
+
+// waitForJobFailure spins up a test server that returns body for every
+// request, calls WaitForJob, and asserts the result is a *JobFailedError.
+func waitForJobFailure(t *testing.T, body string) *JobFailedError {
+	t.Helper()
+	srv := testutil.NewServer(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte(body))
+	})
+	c := mustClient(t, srv.URL, "nbt_k.v")
+
+	_, err := c.WaitForJob(context.Background(), "j1", WithPollInterval(time.Millisecond))
+	var jf *JobFailedError
+	if !errors.As(err, &jf) {
+		t.Fatalf("error is %T, want *JobFailedError: %v", err, err)
+	}
+	return jf
 }
 
 func TestWaitForJobRespectsPollTimeout(t *testing.T) {
