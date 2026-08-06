@@ -1,0 +1,279 @@
+package turbobulk
+
+import (
+	"bytes"
+	"context"
+	"crypto/tls"
+	"encoding/json"
+	"fmt"
+	"io"
+	"mime/multipart"
+	"net/http"
+	"net/textproto"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+)
+
+// Client is a TurboBulk API client. It is safe for concurrent use.
+type Client struct {
+	// BaseURL is the NetBox base URL with any trailing slash removed.
+	BaseURL string
+	// Token is the API token used to authenticate.
+	Token string
+
+	httpClient *http.Client
+	progress   func(Progress)
+}
+
+// New constructs a Client. The base URL and token come from WithBaseURL and
+// WithToken, falling back to the NETBOX_URL and NETBOX_TOKEN environment
+// variables. Both are required; New returns an error if either is missing.
+func New(opts ...ClientOption) (*Client, error) {
+	var cfg clientConfig
+	for _, o := range opts {
+		o.applyClient(&cfg)
+	}
+
+	baseURL := cfg.baseURL
+	if baseURL == "" {
+		baseURL = os.Getenv("NETBOX_URL")
+	}
+	baseURL = strings.TrimRight(baseURL, "/")
+
+	token := cfg.token
+	if token == "" {
+		token = os.Getenv("NETBOX_TOKEN")
+	}
+
+	if baseURL == "" {
+		return nil, &ValidationError{Msg: "turbobulk: NetBox URL required (use WithBaseURL or set NETBOX_URL)"}
+	}
+	if token == "" {
+		return nil, &ValidationError{Msg: "turbobulk: API token required (use WithToken or set NETBOX_TOKEN)"}
+	}
+
+	hc := cfg.httpClient
+	if hc == nil {
+		hc = &http.Client{}
+	} else {
+		clone := *hc
+		hc = &clone
+	}
+	if cfg.insecureSkipVerify {
+		tr, _ := hc.Transport.(*http.Transport)
+		if tr == nil {
+			tr = http.DefaultTransport.(*http.Transport).Clone()
+		} else {
+			tr = tr.Clone()
+		}
+		if tr.TLSClientConfig == nil {
+			tr.TLSClientConfig = &tls.Config{}
+		}
+		tr.TLSClientConfig.InsecureSkipVerify = true
+		hc.Transport = tr
+	}
+	// Redirects are followed manually so the Authorization header can be
+	// stripped before hitting a presigned cloud-storage URL.
+	hc.CheckRedirect = func(*http.Request, []*http.Request) error {
+		return http.ErrUseLastResponse
+	}
+
+	return &Client{
+		BaseURL:    baseURL,
+		Token:      token,
+		httpClient: hc,
+		progress:   cfg.progress,
+	}, nil
+}
+
+// apiBase returns the TurboBulk plugin API root.
+func (c *Client) apiBase() string {
+	return c.BaseURL + "/api/plugins/turbobulk"
+}
+
+// authHeader returns the Authorization header value for the configured token.
+// v2 tokens (prefix "nbt_") use Bearer; legacy tokens use Token.
+func (c *Client) authHeader() string {
+	if strings.HasPrefix(c.Token, "nbt_") {
+		return "Bearer " + c.Token
+	}
+	return "Token " + c.Token
+}
+
+// newRequest builds an authenticated request.
+func (c *Client) newRequest(ctx context.Context, method, rawURL string, body io.Reader) (*http.Request, error) {
+	req, err := http.NewRequestWithContext(ctx, method, rawURL, body)
+	if err != nil {
+		return nil, &ConnectionError{Op: "build request", Err: err}
+	}
+	req.Header.Set("Authorization", c.authHeader())
+	return req, nil
+}
+
+// do sends a request and converts transport failures into *ConnectionError.
+func (c *Client) do(req *http.Request, op string) (*http.Response, error) {
+	resp, err := c.httpClient.Do(req)
+	if err != nil {
+		return nil, &ConnectionError{Op: op, Err: err}
+	}
+	return resp, nil
+}
+
+// get issues an authenticated GET and decodes a JSON response into out.
+func (c *Client) get(ctx context.Context, rawURL string, params url.Values, out any) error {
+	if len(params) > 0 {
+		sep := "?"
+		if strings.Contains(rawURL, "?") {
+			sep = "&"
+		}
+		rawURL += sep + params.Encode()
+	}
+	req, err := c.newRequest(ctx, http.MethodGet, rawURL, nil)
+	if err != nil {
+		return err
+	}
+	resp, err := c.do(req, "GET "+rawURL)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+
+	if err := c.checkResponse(resp); err != nil {
+		return err
+	}
+	return decodeJSON(resp, out)
+}
+
+// postJSON issues an authenticated POST with a JSON body. It returns the
+// response so callers can inspect the status code, and does not check for
+// errors — export needs to handle 304 before error checking.
+func (c *Client) postJSON(ctx context.Context, rawURL string, body map[string]any) (*http.Response, error) {
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, &ValidationError{Msg: fmt.Sprintf("turbobulk: encoding request body: %v", err)}
+	}
+	req, err := c.newRequest(ctx, http.MethodPost, rawURL, bytes.NewReader(buf))
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	return c.do(req, "POST "+rawURL)
+}
+
+// postMultipart issues an authenticated multipart/form-data POST, streaming the
+// file at dataPath under the "file" key alongside the supplied form fields.
+func (c *Client) postMultipart(ctx context.Context, rawURL string, form url.Values, dataPath string) (*http.Response, error) {
+	f, err := os.Open(dataPath)
+	if err != nil {
+		return nil, &ValidationError{Msg: fmt.Sprintf("turbobulk: data file not found: %s", dataPath)}
+	}
+
+	pr, pw := io.Pipe()
+	mw := multipart.NewWriter(pw)
+
+	go func() {
+		defer f.Close()
+		// Repeated keys are preserved: url.Values maps a key to a slice and
+		// every element becomes its own form field.
+		for key, vals := range form {
+			for _, v := range vals {
+				if err := mw.WriteField(key, v); err != nil {
+					pw.CloseWithError(err)
+					return
+				}
+			}
+		}
+		part, err := createFilePart(mw, filepath.Base(dataPath))
+		if err != nil {
+			pw.CloseWithError(err)
+			return
+		}
+		if _, err := io.Copy(part, f); err != nil {
+			pw.CloseWithError(err)
+			return
+		}
+		pw.CloseWithError(mw.Close())
+	}()
+
+	req, err := c.newRequest(ctx, http.MethodPost, rawURL, pr)
+	if err != nil {
+		pr.Close()
+		return nil, err
+	}
+	req.Header.Set("Content-Type", mw.FormDataContentType())
+	return c.do(req, "POST "+rawURL)
+}
+
+// createFilePart writes the file part header with an explicit content type,
+// matching the Python client's application/octet-stream.
+func createFilePart(mw *multipart.Writer, filename string) (io.Writer, error) {
+	h := make(textproto.MIMEHeader)
+	h.Set("Content-Disposition",
+		fmt.Sprintf(`form-data; name="file"; filename=%q`, filename))
+	h.Set("Content-Type", "application/octet-stream")
+	return mw.CreatePart(h)
+}
+
+// checkResponse converts a non-2xx response into the appropriate error type.
+// It mirrors the Python client's _raise_for_status.
+func (c *Client) checkResponse(resp *http.Response) error {
+	if resp.StatusCode >= 200 && resp.StatusCode < 300 {
+		return nil
+	}
+
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+
+	if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
+		detail := extractDetail(body)
+
+		// A disabled-writes 403 is a configuration problem, not an auth
+		// failure, and must not be reported as *AuthError.
+		if strings.Contains(strings.ToLower(detail), "write operations are disabled") {
+			return &HTTPError{StatusCode: resp.StatusCode, Status: resp.Status, Body: body}
+		}
+
+		hint := ""
+		if !strings.HasPrefix(c.Token, "nbt_") {
+			hint = "Hint: your token does not start with 'nbt_'. If you created a v2 token " +
+				"(default in NetBox 4.5+), you must use the full token value in the format: " +
+				"nbt_<key>.<plaintext>. See: https://github.com/netboxlabs/netbox-turbobulk-public#authentication"
+		}
+		return &AuthError{StatusCode: resp.StatusCode, Detail: detail, Hint: hint}
+	}
+
+	return &HTTPError{StatusCode: resp.StatusCode, Status: resp.Status, Body: body}
+}
+
+// extractDetail pulls the "detail" field out of an error body, returning an
+// empty string when the body is not JSON or has no such field.
+func extractDetail(body []byte) string {
+	var payload struct {
+		Detail string `json:"detail"`
+	}
+	if err := json.Unmarshal(body, &payload); err != nil {
+		return ""
+	}
+	return payload.Detail
+}
+
+// decodeJSON decodes a response body into out, treating an empty body as a
+// no-op.
+func decodeJSON(resp *http.Response, out any) error {
+	if out == nil {
+		_, _ = io.Copy(io.Discard, resp.Body)
+		return nil
+	}
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return &ConnectionError{Op: "read response body", Err: err}
+	}
+	if len(bytes.TrimSpace(body)) == 0 {
+		return nil
+	}
+	if err := json.Unmarshal(body, out); err != nil {
+		return &ValidationError{Msg: fmt.Sprintf("turbobulk: decoding response: %v", err)}
+	}
+	return nil
+}
