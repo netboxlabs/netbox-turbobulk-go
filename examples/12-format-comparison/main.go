@@ -44,6 +44,18 @@ import (
 	"github.com/netboxlabs/turbobulk/examples/internal/runner"
 )
 
+// shortPollInterval overrides Load's default 1s poll interval for this
+// example's two timed loads. At the default --count of 1,000 rows, both the
+// JSONL and the Parquet load complete well within a single 1s tick, so
+// without this override "Load time" would just measure how long it took the
+// poller to notice completion — quantized to whole seconds — rather than any
+// real difference between the two formats, which is the entire comparison
+// this example exists to produce. This has no Python equivalent: the
+// original's hand-rolled polling loop had the same 1s-default flaw, and
+// applying WithPollInterval here is a deliberate improvement over it, not a
+// port of it.
+const shortPollInterval = 100 * time.Millisecond
+
 func main() {
 	fs := flag.NewFlagSet("format-comparison", flag.ExitOnError)
 	nbURL := fs.String("url", "", "NetBox URL (or set NETBOX_URL)")
@@ -113,7 +125,14 @@ func run(ctx context.Context, c *turbobulk.Client, count int, prefix string, ski
 	// loads below, so it does not bias the comparison the numbers here are
 	// making, even though it does mean "Load time" is not a pure measure of
 	// server-side throughput.
-	if _, err := c.Load(ctx, "dcim.site", jsonlPath); err != nil {
+	//
+	// WithPollInterval(shortPollInterval) has no Python equivalent: the
+	// default 1s poll interval quantizes a load that finishes in a fraction
+	// of a second to "however many whole seconds it took to notice
+	// completion," which for this example's whole-thousand-row default is
+	// the entire point being measured. Applied identically to both the
+	// JSONL and Parquet loads below, so the comparison stays symmetric.
+	if _, err := c.Load(ctx, "dcim.site", jsonlPath, turbobulk.WithPollInterval(shortPollInterval)); err != nil {
 		return err
 	}
 	jsonlDuration := time.Since(start)
@@ -169,7 +188,7 @@ func run(ctx context.Context, c *turbobulk.Client, count int, prefix string, ski
 
 	fmt.Println("Loading Parquet data...")
 	start = time.Now()
-	if _, err := c.Load(ctx, "dcim.site", parquetPath); err != nil {
+	if _, err := c.Load(ctx, "dcim.site", parquetPath, turbobulk.WithPollInterval(shortPollInterval)); err != nil {
 		return err
 	}
 	parquetDuration := time.Since(start)
@@ -198,6 +217,7 @@ func run(ctx context.Context, c *turbobulk.Client, count int, prefix string, ski
 	fmt.Printf("%-25s %.2fs%-14s %.2fs\n", "Load time", jsonlDuration.Seconds(), "", parquetDuration.Seconds())
 	fmt.Printf("%-25s %s rows/sec%-6s %s rows/sec\n", "Throughput",
 		commaFloat0(rowsPerSecond(count, jsonlDuration)), "", commaFloat0(rowsPerSecond(count, parquetDuration)))
+	fmt.Println("Note: these timings include job-submission and polling overhead; read them as a relative JSONL-vs-Parquet comparison, not an absolute throughput benchmark.")
 
 	fmt.Println()
 	fmt.Printf("%-25s %-20s %-20s\n", "Feature comparison", "JSONL", "Parquet")
