@@ -329,12 +329,18 @@ func TestModelSchemaDecodesFields(t *testing.T) {
 	const body = `{
 		"app_label": "dcim",
 		"model_name": "site",
-		"table": "dcim_site",
+		"db_table": "dcim_site",
+		"verbose_name": "site",
+		"primary_key_field": "id",
+		"unique_constraints": [["name", "tenant"]],
+		"supports_custom_fields": true,
+		"supports_tags": true,
 		"fields": [
-			{"name":"id","type":"AutoField","primary_key":true,"nullable":false,"default":null},
-			{"name":"site","type":"ForeignKey","primary_key":false,"nullable":false,"default":null,"foreign_key":"dcim.site"},
-			{"name":"status","type":"CharField","primary_key":false,"nullable":false,"default":"active"}
-		]
+			{"name":"id","type":"BigAutoField","db_type":"bigint","arrow_type":"int64","primary_key":true,"unique":true,"nullable":false,"foreign_key":null,"max_length":null,"default":null},
+			{"name":"site","type":"ForeignKey","db_type":"bigint","arrow_type":"int64","primary_key":false,"unique":false,"nullable":false,"foreign_key":"dcim.site","max_length":null,"default":null},
+			{"name":"status","type":"CharField","db_type":"varchar(50)","arrow_type":"string","primary_key":false,"unique":false,"nullable":false,"foreign_key":null,"max_length":50,"default":"active"}
+		],
+		"some_future_field": 1
 	}`
 
 	var got ModelSchema
@@ -352,6 +358,100 @@ func TestModelSchemaDecodesFields(t *testing.T) {
 	}
 	if got.Fields[2].Default != "active" {
 		t.Errorf("Fields[2].Default = %v, want active", got.Fields[2].Default)
+	}
+
+	// Field names come from the real endpoint, not an invented shape:
+	// docs/api-reference.md documents db_table, not table.
+	if got.DBTable != "dcim_site" {
+		t.Errorf("DBTable = %q, want dcim_site", got.DBTable)
+	}
+	if got.VerboseName != "site" {
+		t.Errorf("VerboseName = %q, want site", got.VerboseName)
+	}
+	if got.PrimaryKeyField != "id" {
+		t.Errorf("PrimaryKeyField = %q, want id", got.PrimaryKeyField)
+	}
+	if len(got.UniqueConstraints) != 1 || len(got.UniqueConstraints[0]) != 2 {
+		t.Errorf("UniqueConstraints = %v, want one two-column constraint", got.UniqueConstraints)
+	}
+	if !got.SupportsCustomFields || !got.SupportsTags {
+		t.Errorf("SupportsCustomFields=%v SupportsTags=%v, want both true",
+			got.SupportsCustomFields, got.SupportsTags)
+	}
+	if got.Fields[0].DBType != "bigint" || got.Fields[0].ArrowType != "int64" {
+		t.Errorf("Fields[0] db_type=%q arrow_type=%q", got.Fields[0].DBType, got.Fields[0].ArrowType)
+	}
+	if !got.Fields[0].Unique {
+		t.Error("Fields[0].Unique = false, want true")
+	}
+	if got.Fields[2].MaxLength == nil || *got.Fields[2].MaxLength != 50 {
+		t.Errorf("Fields[2].MaxLength = %v, want 50", got.Fields[2].MaxLength)
+	}
+	if got.Fields[0].MaxLength != nil {
+		t.Errorf("Fields[0].MaxLength = %v, want nil for an explicit JSON null", got.Fields[0].MaxLength)
+	}
+	if _, ok := got.Raw["some_future_field"]; !ok {
+		t.Error("ModelSchema.Raw did not retain the unmodeled field")
+	}
+	if _, ok := got.Fields[0].Raw["arrow_type"]; !ok {
+		t.Error("SchemaField.Raw was not populated")
+	}
+}
+
+func TestModelInfoDecodesRealListShape(t *testing.T) {
+	const body = `{
+		"app_label": "dcim",
+		"model_name": "device",
+		"full_name": "dcim.device",
+		"db_table": "dcim_device",
+		"verbose_name": "device",
+		"supports_custom_fields": true,
+		"supports_tags": true,
+		"some_future_field": "kept"
+	}`
+
+	var got ModelInfo
+	if err := json.Unmarshal([]byte(body), &got); err != nil {
+		t.Fatalf("Unmarshal: %v", err)
+	}
+	if got.FullName != "dcim.device" {
+		t.Errorf("FullName = %q, want dcim.device", got.FullName)
+	}
+	if got.DBTable != "dcim_device" {
+		t.Errorf("DBTable = %q, want dcim_device", got.DBTable)
+	}
+	if got.VerboseName != "device" {
+		t.Errorf("VerboseName = %q, want device", got.VerboseName)
+	}
+	if !got.SupportsCustomFields || !got.SupportsTags {
+		t.Error("SupportsCustomFields/SupportsTags did not decode")
+	}
+	if _, ok := got.Raw["some_future_field"]; !ok {
+		t.Error("ModelInfo.Raw did not retain the unmodeled field")
+	}
+}
+
+func TestLeafTypesPopulateRaw(t *testing.T) {
+	var he JobError
+	if err := json.Unmarshal([]byte(`{"error_type":"fk","message":"m","future":1}`), &he); err != nil {
+		t.Fatalf("JobError Unmarshal: %v", err)
+	}
+	if he.ErrorType != "fk" {
+		t.Errorf("ErrorType = %q", he.ErrorType)
+	}
+	if _, ok := he.Raw["future"]; !ok {
+		t.Error("JobError.Raw was not populated")
+	}
+
+	var ph PostHookResult
+	if err := json.Unmarshal([]byte(`{"success":true,"rows_updated":50,"future":2}`), &ph); err != nil {
+		t.Fatalf("PostHookResult Unmarshal: %v", err)
+	}
+	if !ph.Success || ph.RowsUpdated != 50 {
+		t.Errorf("PostHookResult = %+v", ph)
+	}
+	if _, ok := ph.Raw["future"]; !ok {
+		t.Error("PostHookResult.Raw was not populated")
 	}
 }
 
@@ -386,6 +486,9 @@ func TestExportResultDecodesCacheHit(t *testing.T) {
 	if got.Status != "completed" {
 		t.Errorf("embedded JobResult.Status = %q, want completed", got.Status)
 	}
+	if _, ok := got.Raw["cache_key"]; !ok {
+		t.Error("ExportResult.Raw (via the embedded JobResult) was not populated")
+	}
 }
 
 func TestExportResultDecodesCacheMiss(t *testing.T) {
@@ -419,28 +522,20 @@ import (
 	"time"
 )
 
-// JobResult is the status and outcome of a bulk operation job.
-type JobResult struct {
-	JobID           string
-	Name            string
-	Status          string
-	User            string
-	Error           string
-	StatusURL       string
-	Message         string
-	Created         *time.Time
-	Started         *time.Time
-	Completed       *time.Time
-	DurationSeconds *float64
-	DryRun          bool
-	Data            *JobData
-
-	// Raw holds every field of the decoded response, including those not
-	// modeled above.
-	Raw map[string]json.RawMessage
+// decodeWithRaw unmarshals b into v while also capturing every field of the
+// object in *raw, so callers can reach server fields this package does not
+// model. The local defined type strips v's UnmarshalJSON method, which is what
+// keeps this from recursing.
+func decodeWithRaw[T any](b []byte, v *T, raw *map[string]json.RawMessage) error {
+	type plain T
+	if err := json.Unmarshal(b, (*plain)(v)); err != nil {
+		return err
+	}
+	return json.Unmarshal(b, raw)
 }
 
-type jobResultWire struct {
+// JobResult is the status and outcome of a bulk operation job.
+type JobResult struct {
 	JobID           string     `json:"job_id"`
 	Name            string     `json:"name"`
 	Status          string     `json:"status"`
@@ -454,54 +549,18 @@ type jobResultWire struct {
 	DurationSeconds *float64   `json:"duration_seconds"`
 	DryRun          bool       `json:"dry_run"`
 	Data            *JobData   `json:"data"`
+
+	// Raw holds every field of the decoded response, including those not
+	// modeled above.
+	Raw map[string]json.RawMessage `json:"-"`
 }
 
 // UnmarshalJSON decodes a job result, retaining the complete response in Raw.
-func (r *JobResult) UnmarshalJSON(b []byte) error {
-	if err := json.Unmarshal(b, &r.Raw); err != nil {
-		return err
-	}
-	var w jobResultWire
-	if err := json.Unmarshal(b, &w); err != nil {
-		return err
-	}
-	r.JobID, r.Name, r.Status, r.User = w.JobID, w.Name, w.Status, w.User
-	r.Error, r.StatusURL, r.Message = w.Error, w.StatusURL, w.Message
-	r.Created, r.Started, r.Completed = w.Created, w.Started, w.Completed
-	r.DurationSeconds, r.DryRun, r.Data = w.DurationSeconds, w.DryRun, w.Data
-	return nil
-}
+func (r *JobResult) UnmarshalJSON(b []byte) error { return decodeWithRaw(b, r, &r.Raw) }
 
 // JobData is the operation-specific payload of a JobResult. Which fields are
 // populated depends on the operation and on whether it was a dry run.
 type JobData struct {
-	Model              string
-	Mode               string
-	RowsProcessed      int
-	RowsInserted       int
-	RowsUpdated        int
-	RowsDeleted        int
-	RowsAffected       int
-	TagsProcessed      int
-	DryRun             bool
-	Valid              bool
-	Success            bool
-	Rows               int
-	FKsWouldNullify    int
-	Errors             []any
-	Warnings           []any
-	PostHooks          map[string]PostHookResult
-	EventDispatchJobID string
-	FileURL            string
-	FilePath           string
-	Error              *JobError
-
-	// Raw holds every field of the decoded data object, including those not
-	// modeled above.
-	Raw map[string]json.RawMessage
-}
-
-type jobDataWire struct {
 	Model              string                    `json:"model"`
 	Mode               string                    `json:"mode"`
 	RowsProcessed      int                       `json:"rows_processed"`
@@ -522,31 +581,14 @@ type jobDataWire struct {
 	FileURL            string                    `json:"file_url"`
 	FilePath           string                    `json:"file_path"`
 	Error              *JobError                 `json:"error"`
+
+	// Raw holds every field of the decoded data object, including those not
+	// modeled above.
+	Raw map[string]json.RawMessage `json:"-"`
 }
 
 // UnmarshalJSON decodes job data, retaining the complete object in Raw.
-func (d *JobData) UnmarshalJSON(b []byte) error {
-	if err := json.Unmarshal(b, &d.Raw); err != nil {
-		return err
-	}
-	var w jobDataWire
-	if err := json.Unmarshal(b, &w); err != nil {
-		return err
-	}
-	*d = JobData{
-		Model: w.Model, Mode: w.Mode,
-		RowsProcessed: w.RowsProcessed, RowsInserted: w.RowsInserted,
-		RowsUpdated: w.RowsUpdated, RowsDeleted: w.RowsDeleted,
-		RowsAffected: w.RowsAffected, TagsProcessed: w.TagsProcessed,
-		DryRun: w.DryRun, Valid: w.Valid, Success: w.Success,
-		Rows: w.Rows, FKsWouldNullify: w.FKsWouldNullify,
-		Errors: w.Errors, Warnings: w.Warnings, PostHooks: w.PostHooks,
-		EventDispatchJobID: w.EventDispatchJobID,
-		FileURL:            w.FileURL, FilePath: w.FilePath,
-		Error: w.Error, Raw: d.Raw,
-	}
-	return nil
-}
+func (d *JobData) UnmarshalJSON(b []byte) error { return decodeWithRaw(b, d, &d.Raw) }
 
 // JobError is the structured error a failed job reports.
 type JobError struct {
@@ -556,13 +598,25 @@ type JobError struct {
 	Value           string `json:"value"`
 	ReferencedTable string `json:"referenced_table"`
 	Suggestion      string `json:"suggestion"`
+
+	// Raw holds every field of the decoded object.
+	Raw map[string]json.RawMessage `json:"-"`
 }
+
+// UnmarshalJSON decodes a job error, retaining the complete object in Raw.
+func (e *JobError) UnmarshalJSON(b []byte) error { return decodeWithRaw(b, e, &e.Raw) }
 
 // PostHookResult is the outcome of a single post-operation hook.
 type PostHookResult struct {
 	Success     bool `json:"success"`
 	RowsUpdated int  `json:"rows_updated"`
+
+	// Raw holds every field of the decoded object.
+	Raw map[string]json.RawMessage `json:"-"`
 }
+
+// UnmarshalJSON decodes a post-hook result, retaining the complete object in Raw.
+func (h *PostHookResult) UnmarshalJSON(b []byte) error { return decodeWithRaw(b, h, &h.Raw) }
 
 // ExportResult is the outcome of an export. It embeds JobResult because an
 // export returns either a job result (cache miss, HTTP 202) or a bare cache
@@ -570,21 +624,6 @@ type PostHookResult struct {
 type ExportResult struct {
 	JobResult
 
-	Cached         bool
-	StatusCode     int
-	CacheKey       string
-	CacheCreatedAt *time.Time
-	DownloadURL    string
-	FileSizeBytes  int64
-	RowCount       int
-	DataChanged    bool
-
-	// Path is where the downloaded file was written on the local filesystem.
-	// Empty when nothing was downloaded.
-	Path string
-}
-
-type exportResultWire struct {
 	Cached         bool       `json:"cached"`
 	CacheKey       string     `json:"cache_key"`
 	CacheCreatedAt *time.Time `json:"cache_created_at"`
@@ -592,15 +631,37 @@ type exportResultWire struct {
 	FileSizeBytes  int64      `json:"file_size_bytes"`
 	RowCount       int        `json:"row_count"`
 	DataChanged    bool       `json:"data_changed"`
+
+	// StatusCode is the HTTP status the export call returned: 200 for a cache
+	// hit, 202 for a new job, 304 when the caller's cached copy is current.
+	// It is set by the client, not decoded from the body.
+	StatusCode int `json:"-"`
+
+	// Path is where the downloaded file was written on the local filesystem.
+	// Empty when nothing was downloaded. Set by the client, not decoded.
+	Path string `json:"-"`
 }
 
 // UnmarshalJSON decodes an export response into both the embedded JobResult
 // and the export-specific fields.
+//
+// An anonymous struct is used for the outer fields rather than a defined type:
+// any type whose underlying struct embeds JobResult would inherit JobResult's
+// promoted UnmarshalJSON and decode only the embedded part. Anonymous structs
+// have no promoted methods.
 func (r *ExportResult) UnmarshalJSON(b []byte) error {
 	if err := r.JobResult.UnmarshalJSON(b); err != nil {
 		return err
 	}
-	var w exportResultWire
+	var w struct {
+		Cached         bool       `json:"cached"`
+		CacheKey       string     `json:"cache_key"`
+		CacheCreatedAt *time.Time `json:"cache_created_at"`
+		DownloadURL    string     `json:"download_url"`
+		FileSizeBytes  int64      `json:"file_size_bytes"`
+		RowCount       int        `json:"row_count"`
+		DataChanged    bool       `json:"data_changed"`
+	}
 	if err := json.Unmarshal(b, &w); err != nil {
 		return err
 	}
@@ -610,107 +671,72 @@ func (r *ExportResult) UnmarshalJSON(b []byte) error {
 	return nil
 }
 
-// ModelInfo identifies a model TurboBulk can operate on.
+// ModelInfo identifies a model TurboBulk can operate on. Field names follow
+// the list endpoint documented in docs/api-reference.md.
 type ModelInfo struct {
-	AppLabel  string
-	ModelName string
-	Label     string
+	AppLabel             string `json:"app_label"`
+	ModelName            string `json:"model_name"`
+	FullName             string `json:"full_name"`
+	DBTable              string `json:"db_table"`
+	VerboseName          string `json:"verbose_name"`
+	SupportsCustomFields bool   `json:"supports_custom_fields"`
+	SupportsTags         bool   `json:"supports_tags"`
 
-	// Raw holds every field of the decoded object.
-	Raw map[string]json.RawMessage
-}
-
-type modelInfoWire struct {
-	AppLabel  string `json:"app_label"`
-	ModelName string `json:"model_name"`
-	Label     string `json:"label"`
+	// Raw holds every field of the decoded object, including those not
+	// modeled above.
+	Raw map[string]json.RawMessage `json:"-"`
 }
 
 // UnmarshalJSON decodes model info, retaining the complete object in Raw.
-func (m *ModelInfo) UnmarshalJSON(b []byte) error {
-	if err := json.Unmarshal(b, &m.Raw); err != nil {
-		return err
-	}
-	var w modelInfoWire
-	if err := json.Unmarshal(b, &w); err != nil {
-		return err
-	}
-	m.AppLabel, m.ModelName, m.Label = w.AppLabel, w.ModelName, w.Label
-	return nil
-}
+func (m *ModelInfo) UnmarshalJSON(b []byte) error { return decodeWithRaw(b, m, &m.Raw) }
 
 // ModelSchema is the field-level schema of a single model.
 type ModelSchema struct {
-	AppLabel  string
-	ModelName string
-	Table     string
-	Fields    []SchemaField
+	AppLabel             string        `json:"app_label"`
+	ModelName            string        `json:"model_name"`
+	DBTable              string        `json:"db_table"`
+	VerboseName          string        `json:"verbose_name"`
+	Fields               []SchemaField `json:"fields"`
+	PrimaryKeyField      string        `json:"primary_key_field"`
+	UniqueConstraints    [][]string    `json:"unique_constraints"`
+	SupportsCustomFields bool          `json:"supports_custom_fields"`
+	SupportsTags         bool          `json:"supports_tags"`
 
-	// Raw holds every field of the decoded object.
-	Raw map[string]json.RawMessage
-}
-
-type modelSchemaWire struct {
-	AppLabel  string        `json:"app_label"`
-	ModelName string        `json:"model_name"`
-	Table     string        `json:"table"`
-	Fields    []SchemaField `json:"fields"`
+	// Raw holds every field of the decoded object, including those not
+	// modeled above.
+	Raw map[string]json.RawMessage `json:"-"`
 }
 
 // UnmarshalJSON decodes a model schema, retaining the complete object in Raw.
-func (s *ModelSchema) UnmarshalJSON(b []byte) error {
-	if err := json.Unmarshal(b, &s.Raw); err != nil {
-		return err
-	}
-	var w modelSchemaWire
-	if err := json.Unmarshal(b, &w); err != nil {
-		return err
-	}
-	s.AppLabel, s.ModelName, s.Table, s.Fields = w.AppLabel, w.ModelName, w.Table, w.Fields
-	return nil
-}
+func (s *ModelSchema) UnmarshalJSON(b []byte) error { return decodeWithRaw(b, s, &s.Raw) }
 
 // SchemaField describes one field of a model.
 type SchemaField struct {
-	Name       string
-	Type       string
-	PrimaryKey bool
-	Nullable   bool
-	Default    any
-	ForeignKey string
-
-	// Raw holds every field of the decoded object.
-	Raw map[string]json.RawMessage
-}
-
-type schemaFieldWire struct {
 	Name       string `json:"name"`
 	Type       string `json:"type"`
-	PrimaryKey bool   `json:"primary_key"`
+	DBType     string `json:"db_type"`
+	ArrowType  string `json:"arrow_type"`
 	Nullable   bool   `json:"nullable"`
-	Default    any    `json:"default"`
+	PrimaryKey bool   `json:"primary_key"`
+	Unique     bool   `json:"unique"`
 	ForeignKey string `json:"foreign_key"`
+	Choices    any    `json:"choices"`
+	MaxLength  *int   `json:"max_length"`
+	Default    any    `json:"default"`
+
+	// Raw holds every field of the decoded object, including those not
+	// modeled above.
+	Raw map[string]json.RawMessage `json:"-"`
 }
 
 // UnmarshalJSON decodes a schema field, retaining the complete object in Raw.
-func (f *SchemaField) UnmarshalJSON(b []byte) error {
-	if err := json.Unmarshal(b, &f.Raw); err != nil {
-		return err
-	}
-	var w schemaFieldWire
-	if err := json.Unmarshal(b, &w); err != nil {
-		return err
-	}
-	f.Name, f.Type, f.PrimaryKey = w.Name, w.Type, w.PrimaryKey
-	f.Nullable, f.Default, f.ForeignKey = w.Nullable, w.Default, w.ForeignKey
-	return nil
-}
+func (f *SchemaField) UnmarshalJSON(b []byte) error { return decodeWithRaw(b, f, &f.Raw) }
 ```
 
 - [ ] **Step 7: Run tests to verify they pass**
 
 Run: `go test ./... -v`
-Expected: PASS, all eight types tests.
+Expected: PASS, all eleven types tests.
 
 - [ ] **Step 8: Verify formatting and vet**
 
@@ -2476,7 +2502,7 @@ func TestTemplateDefaultsByFieldType(t *testing.T) {
 
 func TestModelsHitsCorrectPath(t *testing.T) {
 	srv := testutil.NewServer(t, func(w http.ResponseWriter, r *http.Request) {
-		w.Write([]byte(`[{"app_label":"dcim","model_name":"site","label":"Site","extra":1}]`))
+		w.Write([]byte(`[{"app_label":"dcim","model_name":"site","full_name":"dcim.site","db_table":"dcim_site","extra":1}]`))
 	})
 	c := mustClient(t, srv.URL, "nbt_k.v")
 
