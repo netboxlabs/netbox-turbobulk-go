@@ -278,8 +278,11 @@ func waitForBranchReady(ctx context.Context, c *turbobulk.Client, branchID int, 
 
 	for {
 		if time.Now().After(deadline) {
+			// Formatted as seconds, matching the Python original's
+			// f"...within {timeout}s" (timeout is a plain int there); a bare
+			// %s on a time.Duration would print "2m0s" instead of "120s".
 			return nil, &turbobulk.ValidationError{
-				Msg: fmt.Sprintf("turbobulk: branch did not become ready within %s", timeout),
+				Msg: fmt.Sprintf("turbobulk: branch did not become ready within %ds", int(timeout.Seconds())),
 			}
 		}
 
@@ -296,8 +299,14 @@ func waitForBranchReady(ctx context.Context, c *turbobulk.Client, branchID int, 
 		case "ready":
 			return branch, nil
 		case "failed", "reverting":
+			// Reports branch["status"] raw, not the extracted status value:
+			// the Python original's message interpolates the raw status
+			// object too (f"...unexpected status: {status}"), which its own
+			// docstring says may be a dict rather than a string on some API
+			// versions — cheap to match exactly here since %v handles either
+			// shape.
 			return nil, &turbobulk.ValidationError{
-				Msg: fmt.Sprintf("turbobulk: branch entered unexpected status: %s", status),
+				Msg: fmt.Sprintf("turbobulk: branch entered unexpected status: %v", branch["status"]),
 			}
 		}
 
@@ -526,7 +535,7 @@ func bulkUpsertInBranch(ctx context.Context, c *turbobulk.Client, branch map[str
 	// Match by ID (PK) - this always has a unique constraint.
 	result, err := c.Load(ctx, "dcim.device", path,
 		turbobulk.WithMode("upsert"),
-		turbobulk.WithBranch(branchName),
+		turbobulk.WithBranch(name),
 	)
 	if err != nil {
 		return err
@@ -570,7 +579,7 @@ func bulkDeleteInBranch(ctx context.Context, c *turbobulk.Client, branch map[str
 		return err
 	}
 
-	result, err := c.Delete(ctx, "dcim.device", path, turbobulk.WithBranch(branchName))
+	result, err := c.Delete(ctx, "dcim.device", path, turbobulk.WithBranch(name))
 	if err != nil {
 		return err
 	}
@@ -813,6 +822,30 @@ func restGetAny(ctx context.Context, c *turbobulk.Client, endpoint string, param
 	return status, out, nil
 }
 
+// branchHTTPClient is the transport rawRequest sends every netbox-branching
+// call over. It exists only because turbobulk.Client exposes no POST/DELETE
+// escape hatch for endpoints outside its own API (see rawRequest below); the
+// client's own httpClient field is private, so this cannot reuse it.
+//
+// CheckRedirect is set to match client.go's own deliberate policy
+// (http.ErrUseLastResponse, so redirects are surfaced rather than followed
+// silently) — without this, http.DefaultClient's default of auto-following
+// redirects would make branch-lifecycle calls behave differently from every
+// other request this example makes through the turbobulk package.
+//
+// What this client can NOT do: honor turbobulk.WithHTTPClient or
+// turbobulk.WithInsecureSkipVerify. Both are client-construction options
+// that this package-level http.Client, built independently of any
+// *turbobulk.Client, never sees. Today that is latent — runner.Client never
+// passes either option — but a caller who needs a custom transport or
+// skipped TLS verification for branch-lifecycle calls specifically will not
+// get it from this example and should say so rather than assume it works.
+var branchHTTPClient = &http.Client{
+	CheckRedirect: func(*http.Request, []*http.Request) error {
+		return http.ErrUseLastResponse
+	},
+}
+
 // rawRequest issues an authenticated HTTP request against endpoint (relative
 // to c.BaseURL) for the handful of netbox-branching operations that
 // TurboBulk's own client does not wrap: creating, deleting, and merging
@@ -855,7 +888,7 @@ func rawRequest(ctx context.Context, c *turbobulk.Client, method, endpoint strin
 		req.Header.Set(k, v)
 	}
 
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := branchHTTPClient.Do(req)
 	if err != nil {
 		return 0, nil, fmt.Errorf("turbobulk: %s %s: %w", method, u, err)
 	}
