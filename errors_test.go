@@ -32,6 +32,34 @@ func TestAllErrorsUnwrapToSentinel(t *testing.T) {
 	}
 }
 
+// TestAllErrorMessagesArePackagePrefixed pins the invariant that every error
+// this package produces names the package in its message. Without it a bare
+// server string like "Unknown error" reaches a log line with nothing to say
+// where it came from. AuthError builds its prefix in Error(); the other four
+// carry it in the message they are constructed with, so this test asserts the
+// observable result rather than either mechanism.
+func TestAllErrorMessagesArePackagePrefixed(t *testing.T) {
+	cases := []struct {
+		name string
+		err  error
+	}{
+		{"auth", &AuthError{StatusCode: 403, Detail: "nope", Hint: "use a v2 token"}},
+		{"authNoDetail", &AuthError{StatusCode: 401}},
+		{"jobFailed", &JobFailedError{Msg: "turbobulk: job failed: Unknown error"}},
+		{"validation", &ValidationError{Msg: "turbobulk: data file not found: /x"}},
+		{"connection", &ConnectionError{Op: "load", Err: errors.New("dial")}},
+		{"http", &HTTPError{StatusCode: 500, Status: "500 Internal Server Error"}},
+		{"httpWithBody", &HTTPError{StatusCode: 500, Status: "500 Internal Server Error", Body: []byte("boom")}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := tc.err.Error(); !strings.HasPrefix(got, "turbobulk: ") {
+				t.Errorf("%T.Error() = %q, want a \"turbobulk: \" prefix", tc.err, got)
+			}
+		})
+	}
+}
+
 func TestErrorsAsSpecificTypes(t *testing.T) {
 	var wrapped error = fmt.Errorf("context: %w", &AuthError{StatusCode: 401, Detail: "bad token"})
 

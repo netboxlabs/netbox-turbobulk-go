@@ -37,7 +37,7 @@ func run() error {
 | `WithBaseURL` | `func(string) ClientOption` | NetBox base URL, overriding `NETBOX_URL`. Any trailing slash is stripped. |
 | `WithToken` | `func(string) ClientOption` | API token, overriding `NETBOX_TOKEN`. A token beginning with `nbt_` is sent as `Bearer`; anything else is sent as legacy `Token`. |
 | `WithHTTPClient` | `func(*http.Client) ClientOption` | Supplies the `http.Client` used for all requests. Its redirect policy is overridden, because download redirects must be followed manually to strip the Authorization header. |
-| `WithInsecureSkipVerify` | `func() ClientOption` | Disables TLS certificate verification, for instances with self-signed certificates. |
+| `WithInsecureSkipVerify` | `func() ClientOption` | Disables TLS certificate verification, for instances with self-signed certificates. Also applies to presigned cloud-storage downloads — see the note below. |
 
 A fifth option, `WithProgress`, is also a `ClientOption` — see [Progress Reporting](#progress-reporting) below.
 
@@ -48,6 +48,13 @@ c, err := turbobulk.New(
 	turbobulk.WithInsecureSkipVerify(),
 )
 ```
+
+> **Note on `WithInsecureSkipVerify`:** the relaxed setting is not confined to
+> your NetBox host. Export downloads redirect to presigned cloud-storage URLs,
+> and that second request reuses the same transport, so certificate
+> verification is disabled for the storage provider too — a host you did not
+> configure and may not control. This matches the Python client's behavior, but
+> it is worth knowing before enabling the option outside a lab.
 
 ## Methods
 

@@ -58,8 +58,9 @@ func (c *Client) Delete(ctx context.Context, model, dataPath string, opts ...Del
 
 // submitFileJob uploads dataPath to endpoint and, unless WithNoWait was set,
 // polls the resulting job to completion. It is the shared path for Load and
-// Delete, so post_hooks encoding and the missing-file check live here once
-// rather than in each public method.
+// Delete, so post_hooks encoding lives here once rather than in each public
+// method. The missing-file check is one level further down, in postMultipart,
+// which opens dataPath before building a request or starting a goroutine.
 func (c *Client) submitFileJob(ctx context.Context, endpoint, dataPath string, r *request) (*JobResult, error) {
 	// Encoded here rather than in the option so Load and Delete share one path.
 	if r.postHooks != nil {

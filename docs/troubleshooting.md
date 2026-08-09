@@ -8,8 +8,8 @@ This guide covers common issues, error messages, and solutions when using TurboB
 
 | Error | Cause | Resolution |
 |-------|-------|------------|
-| `401 Authentication failed` | Invalid or expired token | Verify `NETBOX_TOKEN` is correct and not expired |
-| `403 Authentication failed` | Token lacks required permission | Request the needed permission from your administrator |
+| `turbobulk: 401 Authentication failed` | Invalid or expired token | Verify `NETBOX_TOKEN` is correct and not expired |
+| `turbobulk: 403 Authentication failed` | Token lacks required permission | Request the needed permission from your administrator |
 
 These surface as `*turbobulk.AuthError`. When the configured token does not start with `nbt_`, its message includes this hint verbatim (from `errors.go`):
 
@@ -23,7 +23,7 @@ if err != nil {
 	var authErr *turbobulk.AuthError
 	if errors.As(err, &authErr) {
 		fmt.Println(authErr)
-		// 401 Authentication failed: <detail>
+		// turbobulk: 401 Authentication failed: <detail>
 		//
 		// Hint: your token does not start with 'nbt_'. ...
 	}

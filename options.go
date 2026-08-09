@@ -137,6 +137,13 @@ func WithHTTPClient(h *http.Client) ClientOption {
 // WithInsecureSkipVerify disables TLS certificate verification. It is the
 // equivalent of the Python client's verify_ssl=False and should be used only
 // against instances with self-signed certificates.
+//
+// The relaxed setting is not confined to the NetBox host. Export downloads
+// redirect to presigned cloud-storage URLs, and that second request reuses the
+// same transport, so certificate verification is disabled for the storage
+// provider as well — a host you did not configure and may not control. This
+// matches the Python client, which passed verify_ssl to the presigned request
+// too, but it is worth knowing before enabling the option outside a lab.
 func WithInsecureSkipVerify() ClientOption {
 	return clientOpt(func(c *clientConfig) { c.insecureSkipVerify = true })
 }

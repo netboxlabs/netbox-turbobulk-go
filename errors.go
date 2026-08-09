@@ -25,7 +25,7 @@ type AuthError struct {
 // Error implements the error interface for AuthError.
 func (e *AuthError) Error() string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "%d Authentication failed", e.StatusCode)
+	fmt.Fprintf(&b, "turbobulk: %d Authentication failed", e.StatusCode)
 	if e.Detail != "" {
 		fmt.Fprintf(&b, ": %s", e.Detail)
 	}

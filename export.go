@@ -137,9 +137,11 @@ func stringField(raw map[string]json.RawMessage, key string) string {
 // Redirects are followed manually: cloud storage answers with a 3xx to a
 // presigned URL that rejects requests carrying an Authorization header, so the
 // second request is built from scratch — bypassing newRequest, which always
-// sets one — and sent with a bare *http.Client rather than c.httpClient. The
-// body is streamed to disk rather than buffered in memory, since exports can
-// be arbitrarily large.
+// sets one — and sent with a bare *http.Client rather than c.httpClient. That
+// bare client still reuses c.httpClient.Transport, so WithInsecureSkipVerify
+// reaches the storage provider as well as the NetBox host; see its doc comment.
+// The body is streamed to disk rather than buffered in memory, since exports
+// can be arbitrarily large.
 func (c *Client) downloadExportFile(ctx context.Context, rawURL, outputPath, format string) (string, error) {
 	if strings.HasPrefix(rawURL, "/") {
 		rawURL = c.BaseURL + rawURL
