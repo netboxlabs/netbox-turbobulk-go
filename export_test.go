@@ -70,8 +70,7 @@ func TestExportHandles304NotModified(t *testing.T) {
 }
 
 func TestExportCacheHitDownloadsFile(t *testing.T) {
-	var srv *testutil.Server
-	srv = testutil.NewServer(t, func(w http.ResponseWriter, r *http.Request) {
+	srv := testutil.NewServer(t, func(w http.ResponseWriter, r *http.Request) {
 		if strings.Contains(r.URL.Path, "/cache/") {
 			w.Write([]byte("cached rows"))
 			return

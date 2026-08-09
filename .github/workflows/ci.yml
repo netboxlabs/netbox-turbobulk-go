@@ -1,0 +1,140 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+env:
+  GO_VERSION: "1.26.5"
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: ${{ env.GO_VERSION }}
+
+      - name: Test library
+        run: go test -race -coverprofile=coverage.txt ./...
+
+      - name: Test examples
+        working-directory: examples
+        run: go test -race ./...
+
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: ${{ env.GO_VERSION }}
+
+      - name: Build library
+        run: go build ./...
+
+      - name: Build examples
+        working-directory: examples
+        run: go build ./...
+
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: ${{ env.GO_VERSION }}
+
+      # gofmt walks the tree, not the module graph, so this covers both modules.
+      - name: gofmt
+        run: |
+          unformatted=$(gofmt -l .)
+          if [ -n "$unformatted" ]; then
+            echo "These files are not gofmt-formatted:"
+            echo "$unformatted"
+            exit 1
+          fi
+
+      - name: go vet (library)
+        run: go vet ./...
+
+      - name: go vet (examples)
+        working-directory: examples
+        run: go vet ./...
+
+      # Two invocations because Staticcheck analyzes one module at a time.
+      # Distinct cache keys keep the two steps from colliding on one cache entry.
+      - name: staticcheck (library)
+        uses: dominikh/staticcheck-action@v1
+        with:
+          version: latest
+          install-go: false
+          cache-key: library
+
+      - name: staticcheck (examples)
+        uses: dominikh/staticcheck-action@v1
+        with:
+          version: latest
+          install-go: false
+          cache-key: examples
+          working-directory: examples
+
+  # Standalone so an unrelated lint failure cannot skip it. This is the job
+  # that enforces the library's zero-dependency promise.
+  dependencies:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: ${{ env.GO_VERSION }}
+
+      - name: Library module has no dependencies
+        run: |
+          if grep -qE '^\s*require' go.mod; then
+            echo "The root module must stay dependency-free, but go.mod has a require directive:"
+            grep -nE '^\s*require' -A5 go.mod
+            exit 1
+          fi
+          echo "OK: root go.mod declares no dependencies"
+
+      - name: go mod tidy is a no-op (library)
+        run: |
+          go mod tidy
+          git diff --exit-code go.mod go.sum || {
+            echo "go mod tidy changed the library module; commit the result"
+            exit 1
+          }
+
+      # Runs even when the check above fails -- that is exactly when you want
+      # to know whether the examples module also drifted.
+      - name: go mod tidy is a no-op (examples)
+        if: ${{ !cancelled() }}
+        working-directory: examples
+        run: |
+          go mod tidy
+          git diff --exit-code go.mod go.sum || {
+            echo "go mod tidy changed the examples module; commit the result"
+            exit 1
+          }
+
+  license:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: LICENSE is unmodified
+        run: |
+          echo "03253d4817321bdfe19db4159555ea2bf3cddfb6c839e71926bb747c67096ba6  LICENSE" \
+            | sha256sum --check --status || {
+              echo "LICENSE has been modified; it must be byte-identical to the upstream file"
+              exit 1
+            }
+          echo "OK: LICENSE checksum matches"
