@@ -200,6 +200,85 @@ func TestLoadApplySaveHooks(t *testing.T) {
 	}
 }
 
+// TestDispatchEventsTriState covers the third state that has no bool to carry
+// it: omitting the option must leave "dispatch_events" off the form entirely so
+// the server's global setting stands. Both call types are exercised because
+// WithDispatchEvents is a LoadOption and a DeleteOption.
+func TestDispatchEventsTriState(t *testing.T) {
+	calls := []struct {
+		name string
+		do   func(*Client, string, ...interface {
+			LoadOption
+			DeleteOption
+		}) error
+	}{
+		{"Load", func(c *Client, path string, opts ...interface {
+			LoadOption
+			DeleteOption
+		}) error {
+			lo := []LoadOption{WithPollInterval(time.Millisecond)}
+			for _, o := range opts {
+				lo = append(lo, o)
+			}
+			_, err := c.Load(context.Background(), "dcim.device", path, lo...)
+			return err
+		}},
+		{"Delete", func(c *Client, path string, opts ...interface {
+			LoadOption
+			DeleteOption
+		}) error {
+			do := []DeleteOption{WithPollInterval(time.Millisecond)}
+			for _, o := range opts {
+				do = append(do, o)
+			}
+			_, err := c.Delete(context.Background(), "dcim.device", path, do...)
+			return err
+		}},
+	}
+	states := []struct {
+		name string
+		opts []interface {
+			LoadOption
+			DeleteOption
+		}
+		want string // "" means the field must be absent
+	}{
+		{"true", []interface {
+			LoadOption
+			DeleteOption
+		}{WithDispatchEvents(true)}, "true"},
+		{"false", []interface {
+			LoadOption
+			DeleteOption
+		}{WithDispatchEvents(false)}, "false"},
+		{"omitted", nil, ""},
+	}
+
+	for _, call := range calls {
+		for _, st := range states {
+			t.Run(call.name+"/"+st.name, func(t *testing.T) {
+				srv, c := jobServer(t)
+				path := writeTempData(t, "d.jsonl", "{}\n")
+
+				if err := call.do(c, path, st.opts...); err != nil {
+					t.Fatalf("%s: %v", call.name, err)
+				}
+				fields, _, _ := parseMultipart(t, srv.Requests()[0])
+				got, present := fields["dispatch_events"]
+				if st.want == "" {
+					if present {
+						t.Errorf("dispatch_events = %v, want absent so the server default applies", got)
+					}
+					return
+				}
+				if !present || got[0] != st.want {
+					t.Errorf("dispatch_events = %v, want [%q]", got, st.want)
+				}
+			})
+		}
+	}
+}
+
 func TestLoadPostHooksAreJSONEncoded(t *testing.T) {
 	srv, c := jobServer(t)
 	path := writeTempData(t, "d.jsonl", "{}\n")

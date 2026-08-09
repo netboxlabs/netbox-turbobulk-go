@@ -222,8 +222,12 @@ func run(ctx context.Context, c *turbobulk.Client, count int, prefix string, ski
 	fmt.Println()
 	fmt.Printf("%-25s %-20s %-20s\n", "Feature comparison", "JSONL", "Parquet")
 	fmt.Println(strings.Repeat("-", 65))
-	fmt.Printf("%-25s %-20s %-20s\n", "Ease of creation", "Very easy", "Requires PyArrow")
-	fmt.Printf("%-25s %-20s %-20s\n", "Language support", "Universal (JSON)", "Python, Java, Go...")
+	// The Python original said "Requires PyArrow" and listed "Python, Java,
+	// Go..."; both are retargeted here. This program just built its Parquet
+	// file with parquet-go, so naming PyArrow would contradict the run the
+	// reader is watching.
+	fmt.Printf("%-25s %-20s %-20s\n", "Ease of creation", "Very easy", "Requires parquet-go")
+	fmt.Printf("%-25s %-20s %-20s\n", "Language support", "Universal (JSON)", "Go, Java, Python...")
 	fmt.Printf("%-25s %-20s %-20s\n", "Data orientation", "Row-oriented", "Column-oriented")
 	fmt.Printf("%-25s %-20s %-20s\n", "Human readable", "Yes", "No")
 	fmt.Printf("%-25s %-20s %-20s\n", "Compression", "gzip (automatic)", "Snappy (built-in)")
@@ -235,7 +239,7 @@ func run(ctx context.Context, c *turbobulk.Client, count int, prefix string, ski
 	fmt.Println()
 	fmt.Println("RECOMMENDATION:")
 	fmt.Println("  JSONL (Default): Easy integration, any language, moderate datasets")
-	fmt.Println("  Parquet: Maximum performance, large/repeated operations, Python/Java")
+	fmt.Println("  Parquet: Maximum performance, large/repeated operations, columnar tooling")
 	fmt.Println()
 
 	if !skipCleanup {
