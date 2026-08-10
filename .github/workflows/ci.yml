@@ -105,13 +105,24 @@ jobs:
           fi
           echo "OK: root go.mod declares no dependencies"
 
+      # Only go.mod is diffed: a dependency-free module has no go.sum in the
+      # repo, and naming a path that does not exist makes git exit 128 rather
+      # than reporting a difference. The separate go.sum guard below is what
+      # catches a dependency creeping in -- `go mod tidy` leaves an empty
+      # go.sum behind even with nothing to record, so emptiness is the test.
       - name: go mod tidy is a no-op (library)
         run: |
           go mod tidy
-          git diff --exit-code go.mod go.sum || {
+          git diff --exit-code -- go.mod || {
             echo "go mod tidy changed the library module; commit the result"
             exit 1
           }
+          if [ -s go.sum ]; then
+            echo "go mod tidy wrote a non-empty go.sum, so the root module gained a dependency:"
+            cat go.sum
+            exit 1
+          fi
+          echo "OK: go mod tidy is a no-op and the root module records no checksums"
 
       # Runs even when the check above fails -- that is exactly when you want
       # to know whether the examples module also drifted.
@@ -120,10 +131,11 @@ jobs:
         working-directory: examples
         run: |
           go mod tidy
-          git diff --exit-code go.mod go.sum || {
+          git diff --exit-code -- go.mod go.sum || {
             echo "go mod tidy changed the examples module; commit the result"
             exit 1
           }
+          echo "OK: go mod tidy is a no-op in the examples module"
 
   license:
     runs-on: ubuntu-latest
