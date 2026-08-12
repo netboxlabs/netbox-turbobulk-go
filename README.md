@@ -316,7 +316,7 @@ The [examples directory](examples/) contains progressive tutorials:
 ## Requirements
 
 - NetBox Cloud or NetBox Enterprise with TurboBulk enabled
-- Go 1.26.5+
+- Go 1.24+ (the examples module needs 1.24.9+)
 - API token with appropriate permissions
 - Write APIs (load, delete) require `enable_writes: True` in server plugin config (disabled by default)
 

@@ -6,7 +6,7 @@ Get started with TurboBulk in 5 minutes.
 
 - [ ] **NetBox Cloud or NetBox Enterprise** instance with TurboBulk enabled
 - [ ] **API token** with appropriate permissions (add/change/delete on target models)
-- [ ] **Go 1.26.5+** (for the client library and examples)
+- [ ] **Go 1.24+** for the client library (1.24.9+ if you also build the examples)
 
 ## Step 1: Get Your API Token
 

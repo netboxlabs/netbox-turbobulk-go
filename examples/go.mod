@@ -1,6 +1,6 @@
 module github.com/netboxlabs/turbobulk/examples
 
-go 1.26.5
+go 1.24.9
 
 replace github.com/netboxlabs/turbobulk => ../
 

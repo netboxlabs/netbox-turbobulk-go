@@ -42,6 +42,39 @@ jobs:
         working-directory: examples
         run: go build ./...
 
+  # Builds and tests each module on the oldest Go it claims to support, so a
+  # newer stdlib API or language feature fails here instead of reaching users
+  # who are still on the declared floor. GOTOOLCHAIN=local is what makes the
+  # check real: without it the go command would quietly fetch a newer toolchain
+  # and the pin would prove nothing.
+  minimum-go:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # The examples module declares a higher floor than the library because
+        # parquet-go requires it; each entry is pinned to its own directive.
+        module: [".", "examples"]
+    env:
+      GOTOOLCHAIN: local
+    steps:
+      - uses: actions/checkout@v4
+
+      # Reading the floor from the module's own go directive keeps this job and
+      # go.mod from drifting apart -- bumping one moves the other.
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: ${{ matrix.module }}/go.mod
+
+      - name: Build on the declared minimum Go
+        working-directory: ${{ matrix.module }}
+        run: go build ./...
+
+      # No -race here; the test job above covers that on the current toolchain.
+      - name: Test on the declared minimum Go
+        working-directory: ${{ matrix.module }}
+        run: go test ./...
+
   lint:
     runs-on: ubuntu-latest
     steps:
