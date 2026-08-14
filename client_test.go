@@ -3,12 +3,15 @@ package turbobulk
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/netboxlabs/netbox-turbobulk-go/internal/testutil"
 )
@@ -357,6 +360,149 @@ func TestNonAuthErrorIsHTTPError(t *testing.T) {
 	if httpErr.StatusCode != 500 {
 		t.Errorf("StatusCode = %d, want 500", httpErr.StatusCode)
 	}
+}
+
+// TestClientStringRedactsToken is the assertion that matters: the token must not
+// appear in output, whichever verb a caller reaches for. Before String existed,
+// %+v on a Client printed the credential verbatim, so any program that logged its
+// client — or logged a struct with a client in it — wrote a usable NetBox token
+// to disk.
+func TestClientStringRedactsToken(t *testing.T) {
+	const secret = "nbt_keyid.plaintextsecretvalue"
+	c := &Client{BaseURL: "https://nb.example.com", Token: secret}
+
+	// Every form a client plausibly reaches a log through.
+	outputs := map[string]string{
+		"%v":         fmt.Sprintf("%v", c),
+		"%+v":        fmt.Sprintf("%+v", c),
+		"%s":         fmt.Sprintf("%s", c),
+		"fmt.Sprint": fmt.Sprint(c),
+		"String":     c.String(),
+		"nested in struct": fmt.Sprintf("%+v", struct {
+			Name   string
+			Client *Client
+		}{"job", c}),
+		"in a slice": fmt.Sprintf("%v", []*Client{c}),
+		"in a map":   fmt.Sprintf("%v", map[string]*Client{"c": c}),
+	}
+
+	for verb, got := range outputs {
+		if strings.Contains(got, secret) {
+			t.Errorf("%s leaked the token: %s", verb, got)
+		}
+		if strings.Contains(got, "plaintextsecretvalue") {
+			t.Errorf("%s leaked the token's secret part: %s", verb, got)
+		}
+		// The base URL is not secret and is the useful half.
+		if !strings.Contains(got, "nb.example.com") {
+			t.Errorf("%s does not report the base URL: %s", verb, got)
+		}
+	}
+}
+
+// TestClientStringReportsTokenShape pins the diagnostic value: a redacted token
+// still has to say enough to debug an auth failure, since a legacy-format token
+// against NetBox 4.5+ is the single most common cause and AuthError's hint exists
+// for exactly that.
+func TestClientStringReportsTokenShape(t *testing.T) {
+	cases := []struct {
+		name  string
+		token string
+		want  string
+	}{
+		{"v2", "nbt_key.secret", `redacted (v2, "nbt_" prefix)`},
+		{"legacy", "0123456789abcdef", "redacted (legacy format)"},
+		{"unset", "", "unset"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := (&Client{BaseURL: "https://nb", Token: tc.token}).String()
+			if !strings.Contains(got, tc.want) {
+				t.Errorf("String() = %q, want it to contain %q", got, tc.want)
+			}
+		})
+	}
+}
+
+// TestClientStringHandlesNil keeps a nil client from panicking inside fmt, which
+// would turn a stray log line into a %!v(PANIC=...) in someone's output.
+func TestClientStringHandlesNil(t *testing.T) {
+	var c *Client
+	if got := c.String(); got != "<nil>" {
+		t.Errorf("String() = %q, want %q", got, "<nil>")
+	}
+	if got := fmt.Sprintf("%v", c); strings.Contains(got, "PANIC") {
+		t.Errorf("%%v on a nil Client panicked: %s", got)
+	}
+}
+
+// TestGoStringStillExposesFields documents the acknowledged limit rather than
+// leaving it to be discovered: %#v formats struct fields directly and ignores
+// Stringer, so it remains a debugging escape hatch — the same position url.URL
+// takes. Asserted so that if a future change adds GoString, this test fails and
+// the doc comment gets corrected with it.
+func TestGoStringStillExposesFields(t *testing.T) {
+	const secret = "nbt_keyid.plaintextsecretvalue"
+	c := &Client{BaseURL: "https://nb", Token: secret}
+
+	if got := fmt.Sprintf("%#v", c); !strings.Contains(got, secret) {
+		t.Errorf("%%#v = %s; it no longer exposes Token, so Client's doc comment "+
+			"describing %%#v as an escape hatch needs updating", got)
+	}
+}
+
+// TestClientIsSafeForConcurrentUse backs the claim in Client's doc comment,
+// which previously had nothing behind it. Under -race, which CI runs, this fails
+// if any call path mutates shared client state.
+//
+// It deliberately does not write to BaseURL or Token: the doc comment's condition
+// is that they are not modified after New, so a test that mutated them would be
+// asserting the opposite of the contract. What is exercised is the supported
+// case — one client, many goroutines, mixed read and write operations.
+func TestClientIsSafeForConcurrentUse(t *testing.T) {
+	srv := testutil.NewServer(t, func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case strings.Contains(r.URL.Path, "/jobs/"):
+			w.Write([]byte(`{"job_id":"j1","status":"completed","data":{"rows_affected":1}}`))
+		case strings.Contains(r.URL.Path, "/models/"):
+			w.Write([]byte(`[{"app_label":"dcim","model_name":"site"}]`))
+		default:
+			w.WriteHeader(http.StatusAccepted)
+			w.Write([]byte(`{"job_id":"j1","status":"pending"}`))
+		}
+	})
+	c := mustClient(t, srv.URL, "nbt_k.v")
+	dataPath := writeTempData(t, "rows.jsonl", "{}\n")
+
+	// A per-call progress callback writes to r.progress on a shared request-free
+	// path; if any of that state were held on the Client, -race would catch it.
+	const goroutines = 8
+	var wg sync.WaitGroup
+	for i := range goroutines {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			ctx := context.Background()
+			var err error
+			switch i % 4 {
+			case 0:
+				_, err = c.Models(ctx)
+			case 1:
+				_, err = c.JobStatus(ctx, "j1")
+			case 2:
+				_, err = c.Load(ctx, "dcim.site", dataPath, WithPollInterval(time.Millisecond))
+			case 3:
+				_, err = c.WaitForJob(ctx, "j1",
+					WithPollInterval(time.Millisecond),
+					WithProgress(func(Progress) {}),
+				)
+			}
+			if err != nil {
+				t.Errorf("goroutine %d: %v", i, err)
+			}
+		}(i)
+	}
+	wg.Wait()
 }
 
 func TestAPIPathEscapesSegments(t *testing.T) {

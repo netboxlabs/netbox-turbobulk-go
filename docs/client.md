@@ -32,6 +32,21 @@ func run() error {
 - `"turbobulk: NetBox URL required (use WithBaseURL or set NETBOX_URL)"`
 - `"turbobulk: API token required (use WithToken or set NETBOX_TOKEN)"`
 
+### Concurrency and the exported fields
+
+A `Client` is safe for concurrent use by multiple goroutines, **provided its fields are not modified after `New` returns**. `BaseURL` and `Token` are read on every request, and nothing in the package synchronises them, so assigning to either while a call is in flight is a data race rather than a late-applied setting. To target a different instance or use a different token, construct a second client.
+
+Reading them is fine and is why they are exported — `BaseURL` for logging what a program connected to, and both together for issuing a request against a NetBox endpoint the client does not wrap (see `rawRequest` in [example 08](../examples/08-branching-workflow/main.go)).
+
+Printing a client does not reveal the token:
+
+```go
+fmt.Printf("%+v\n", c)
+// turbobulk.Client{BaseURL: "https://your-instance.cloud.netboxapp.com", Token: redacted (v2, "nbt_" prefix)}
+```
+
+`Client` implements `fmt.Stringer`, so `%v`, `%+v`, `%s`, `fmt.Print`, and being logged as a field of a larger struct all redact. It reports whether a token is set and which format it looks like, which is what you need to diagnose a 401 or 403, and neither is secret. `%#v` is the exception — it formats struct fields directly and ignores `Stringer`, so it remains a debugging escape hatch, the same position `net/url.URL` takes with passwords.
+
 ### Client options
 
 | Option | Signature | Description |

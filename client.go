@@ -16,15 +16,63 @@ import (
 	"strings"
 )
 
-// Client is a TurboBulk API client. It is safe for concurrent use.
+// Client is a TurboBulk API client. Construct one with New.
+//
+// A Client is safe for concurrent use by multiple goroutines, on the condition
+// that its fields are not modified after New returns. Both exported fields are
+// read on every request — BaseURL to build the URL, Token to build the
+// Authorization header — so assigning to either while a call is in flight is a
+// data race under the [Go memory model], not merely a late-applied setting.
+// Nothing in the package synchronizes them, because a client's target and
+// credential are not expected to change during its life. To talk to a different
+// instance or with a different token, build a second Client.
+//
+// They are exported because reading them is useful: BaseURL for logging what a
+// program connected to, and both together for issuing a request against a NetBox
+// endpoint this client does not wrap.
+//
+// [Go memory model]: https://go.dev/ref/mem
 type Client struct {
 	// BaseURL is the NetBox base URL with any trailing slash removed.
+	// Read-only after New; see the type's doc comment.
 	BaseURL string
-	// Token is the API token used to authenticate.
+	// Token is the API token used to authenticate. Read-only after New; see the
+	// type's doc comment. Printing a Client does not reveal it — String
+	// redacts it — but reading the field obviously does, so treat it with the
+	// care any credential deserves.
 	Token string
 
 	httpClient *http.Client
 	progress   func(Progress)
+}
+
+// String implements fmt.Stringer, redacting Token so that printing a Client —
+// with %v, %+v, fmt.Print, or as a field of some larger value being logged —
+// cannot spill the credential into a log. It reports whether a token is set and
+// which format it appears to be, both of which are useful when diagnosing a 401
+// or 403 and neither of which is secret.
+//
+// Redaction is the default rather than an opt-in Redacted method, which is what
+// [url.URL] offers, because URL.String has to keep producing a valid URL and so
+// cannot redact; Client has no such competing contract, and a credential is
+// better protected by default than on request.
+//
+// This covers the verbs that appear in logging. It cannot cover %#v, which
+// formats the struct fields directly and ignores Stringer — that stays a
+// deliberate debugging escape hatch, exactly as it is for url.URL.
+func (c *Client) String() string {
+	if c == nil {
+		return "<nil>"
+	}
+	token := "unset"
+	switch {
+	case c.Token == "":
+	case strings.HasPrefix(c.Token, "nbt_"):
+		token = `redacted (v2, "nbt_" prefix)`
+	default:
+		token = "redacted (legacy format)"
+	}
+	return fmt.Sprintf("turbobulk.Client{BaseURL: %q, Token: %s}", c.BaseURL, token)
 }
 
 // New constructs a Client. The base URL and token come from WithBaseURL and
