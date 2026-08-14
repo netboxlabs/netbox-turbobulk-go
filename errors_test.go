@@ -39,6 +39,50 @@ func TestAllErrorsUnwrapToSentinel(t *testing.T) {
 	}
 }
 
+// TestSentinelMessageIsDescriptive pins that the sentinel says something. It was
+// errors.New("turbobulk") — the package name and nothing else, which tells a
+// reader looking at it in a debugger or on pkg.go.dev nothing at all. Every
+// standard-library sentinel is "pkg: description": "os: process already
+// finished", "gzip: invalid checksum", "http: connection has been hijacked".
+func TestSentinelMessageIsDescriptive(t *testing.T) {
+	const prefix = "turbobulk: "
+	got := ErrTurboBulk.Error()
+
+	if !strings.HasPrefix(got, prefix) {
+		t.Errorf("ErrTurboBulk = %q, want a %q prefix", got, prefix)
+	}
+	if desc := strings.TrimPrefix(got, prefix); desc == "" {
+		t.Errorf("ErrTurboBulk = %q, want a description after the prefix", got)
+	}
+	// The sentinel is only ever an errors.Is target, so its own text never
+	// reaches an error string. That is exactly why it went unnoticed, and why
+	// this test exists rather than relying on another assertion catching it.
+	if strings.HasSuffix(got, ".") {
+		t.Errorf("ErrTurboBulk = %q, want no trailing punctuation", got)
+	}
+}
+
+// TestSentinelTextDoesNotLeakIntoErrorStrings documents the property the test
+// above alludes to: ErrTurboBulk is reported by Unwrap, not embedded in any
+// message, so changing its text cannot change what callers see printed.
+func TestSentinelTextDoesNotLeakIntoErrorStrings(t *testing.T) {
+	cases := []error{
+		&AuthError{StatusCode: 401},
+		&JobFailedError{Msg: "turbobulk: job failed: boom"},
+		&ValidationError{Msg: "turbobulk: bad input"},
+		&ConnectionError{Op: "get", Err: errors.New("dial")},
+		&HTTPError{StatusCode: 500, Status: "500 Internal Server Error"},
+	}
+	for _, err := range cases {
+		if strings.Contains(err.Error(), "client error") {
+			t.Errorf("%T.Error() = %q, contains the sentinel's own description", err, err)
+		}
+		if !errors.Is(err, ErrTurboBulk) {
+			t.Errorf("%T does not unwrap to the sentinel", err)
+		}
+	}
+}
+
 // TestAllErrorMessagesArePackagePrefixed pins the invariant that every error
 // this package produces names the package in its message. Without it a bare
 // server string like "unknown error" reaches a log line with nothing to say
@@ -287,8 +331,11 @@ func TestCollapseSpace(t *testing.T) {
 		{"tabs\t\tand   spaces", "tabs and spaces"},
 		{"\n\n", ""},
 		// Non-ASCII whitespace counts too: strings.Fields splits on
-		// unicode.IsSpace, so a NEL or ideographic space collapses as well.
-		{"nelsep", "nel sep"},
+		// unicode.IsSpace, so NEL (U+0085) and the ideographic space
+		// (U+3000) collapse as well. Written as escapes because both are
+		// invisible in source.
+		{"nel\u0085sep", "nel sep"},
+		{"ideo\u3000graphic", "ideo graphic"},
 		// Multi-byte content must survive intact.
 		{"héllo\nwörld", "héllo wörld"},
 	}

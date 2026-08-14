@@ -8,10 +8,20 @@ import (
 )
 
 // ErrTurboBulk is the sentinel that every error produced by this package
-// unwraps to. It is the equivalent of the Python client's TurboBulkError base
-// class: errors.Is(err, ErrTurboBulk) matches any client error, while errors.As
-// reaches a specific type.
-var ErrTurboBulk = errors.New("turbobulk")
+// unwraps to. It answers "did this come from the client?" —
+// errors.Is(err, ErrTurboBulk) matches any error this package returns, while
+// errors.As reaches a specific type. It serves the purpose the Python client's
+// TurboBulkError base class did.
+//
+// The name repeats the package, reading as turbobulk.ErrTurboBulk. That was
+// weighed and deliberately kept, so it does not need re-litigating. The standard
+// library has no equivalent construct to borrow a name from: its sentinels name a
+// condition (fs.ErrNotExist, sql.ErrNoRows) because no standard-library package
+// offers a "came from me" matcher at all. The obvious alternative, a bare Err,
+// appears nowhere in GOROOT's exported surface either. With nothing to cite in
+// favour of a replacement, the existing name stays rather than churning every
+// caller toward one that is no better supported.
+var ErrTurboBulk = errors.New("turbobulk: client error")
 
 // AuthError reports an authentication or authorization failure (HTTP 401/403).
 // Hint carries the v2-token format guidance when the configured token does not

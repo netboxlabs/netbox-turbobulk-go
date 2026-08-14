@@ -537,10 +537,10 @@ if raw, ok := res.Data.Raw["changelogs_created"]; ok {
 
 ## Errors
 
-Every error this package returns unwraps to the sentinel `ErrTurboBulk`, the equivalent of the Python client's `TurboBulkError` base class:
+Every error this package returns unwraps to the sentinel `ErrTurboBulk`, which serves the purpose the Python client's `TurboBulkError` base class did:
 
 ```go
-var ErrTurboBulk = errors.New("turbobulk")
+var ErrTurboBulk = errors.New("turbobulk: client error")
 ```
 
 `errors.Is(err, turbobulk.ErrTurboBulk)` matches any client error; `errors.As` reaches a specific type. There are five concrete error types:
