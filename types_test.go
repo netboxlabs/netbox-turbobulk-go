@@ -6,6 +6,7 @@ import (
 )
 
 func TestJobResultDecodesKnownAndUnknownFields(t *testing.T) {
+	t.Parallel()
 	const body = `{
 		"job_id": "550e8400-e29b-41d4-a716-446655440000",
 		"name": "Bulk Load",
@@ -72,6 +73,7 @@ func TestJobResultDecodesKnownAndUnknownFields(t *testing.T) {
 }
 
 func TestJobResultDecodesNullTimestamps(t *testing.T) {
+	t.Parallel()
 	const body = `{"job_id":"x","status":"pending","started":null,"completed":null,"duration_seconds":null}`
 
 	var got JobResult
@@ -87,6 +89,7 @@ func TestJobResultDecodesNullTimestamps(t *testing.T) {
 }
 
 func TestJobDataDecodesDryRunShape(t *testing.T) {
+	t.Parallel()
 	const body = `{"model":"dcim.device","mode":"insert","dry_run":true,"valid":true,"rows":1000,"errors":[],"warnings":[]}`
 
 	var got JobData
@@ -105,6 +108,7 @@ func TestJobDataDecodesDryRunShape(t *testing.T) {
 }
 
 func TestJobDataDecodesDeleteDryRunShape(t *testing.T) {
+	t.Parallel()
 	const body = `{"model":"dcim.device","dry_run":true,"valid":true,"rows":500,"fks_would_nullify":25}`
 
 	var got JobData
@@ -117,6 +121,7 @@ func TestJobDataDecodesDeleteDryRunShape(t *testing.T) {
 }
 
 func TestJobDataDecodesStructuredError(t *testing.T) {
+	t.Parallel()
 	const body = `{
 		"model": "dcim.device",
 		"rows_processed": 500,
@@ -150,6 +155,7 @@ func TestJobDataDecodesStructuredError(t *testing.T) {
 }
 
 func TestModelSchemaDecodesFields(t *testing.T) {
+	t.Parallel()
 	const body = `{
 		"app_label": "dcim",
 		"model_name": "site",
@@ -223,6 +229,7 @@ func TestModelSchemaDecodesFields(t *testing.T) {
 }
 
 func TestModelInfoDecodesRealListShape(t *testing.T) {
+	t.Parallel()
 	const body = `{
 		"app_label": "dcim",
 		"model_name": "device",
@@ -256,6 +263,7 @@ func TestModelInfoDecodesRealListShape(t *testing.T) {
 }
 
 func TestLeafTypesPopulateRaw(t *testing.T) {
+	t.Parallel()
 	var he JobError
 	if err := json.Unmarshal([]byte(`{"error_type":"fk","message":"m","future":1}`), &he); err != nil {
 		t.Fatalf("JobError Unmarshal: %v", err)
@@ -280,6 +288,7 @@ func TestLeafTypesPopulateRaw(t *testing.T) {
 }
 
 func TestExportResultDecodesCacheHit(t *testing.T) {
+	t.Parallel()
 	const body = `{
 		"status": "completed",
 		"cached": true,
@@ -316,6 +325,7 @@ func TestExportResultDecodesCacheHit(t *testing.T) {
 }
 
 func TestExportResultDecodesCacheMiss(t *testing.T) {
+	t.Parallel()
 	const body = `{"cached":false,"data_changed":true,"message":"Cache invalidated or not found, call again to generate"}`
 
 	var got ExportResult

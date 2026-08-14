@@ -29,6 +29,7 @@ func schemaServer(t *testing.T, body string) *Client {
 }
 
 func TestTemplateReturnsRequiredFieldsOnly(t *testing.T) {
+	t.Parallel()
 	c := schemaServer(t, siteSchemaJSON)
 
 	tmpl, err := c.Template(context.Background(), "dcim.site")
@@ -53,6 +54,7 @@ func TestTemplateReturnsRequiredFieldsOnly(t *testing.T) {
 }
 
 func TestTemplateWithOptionalFields(t *testing.T) {
+	t.Parallel()
 	c := schemaServer(t, siteSchemaJSON)
 
 	tmpl, err := c.Template(context.Background(), "dcim.site", WithOptionalFields())
@@ -68,6 +70,7 @@ func TestTemplateWithOptionalFields(t *testing.T) {
 }
 
 func TestTemplateForeignKeyGetsIDSuffix(t *testing.T) {
+	t.Parallel()
 	c := schemaServer(t, `{"fields":[
 		{"name":"id","type":"AutoField","primary_key":true,"nullable":false,"default":null},
 		{"name":"site","type":"ForeignKey","primary_key":false,"nullable":false,"default":null,"foreign_key":"dcim.site"},
@@ -93,6 +96,7 @@ func TestTemplateForeignKeyGetsIDSuffix(t *testing.T) {
 }
 
 func TestTemplateDefaultsByFieldType(t *testing.T) {
+	t.Parallel()
 	c := schemaServer(t, `{"fields":[
 		{"name":"name","type":"CharField","primary_key":false,"nullable":false,"default":null},
 		{"name":"notes","type":"TextField","primary_key":false,"nullable":false,"default":null},
@@ -135,6 +139,7 @@ func TestTemplateDefaultsByFieldType(t *testing.T) {
 }
 
 func TestModelsHitsCorrectPath(t *testing.T) {
+	t.Parallel()
 	srv := testutil.NewServer(t, func(w http.ResponseWriter, r *http.Request) {
 		w.Write([]byte(`[{"app_label":"dcim","model_name":"site","full_name":"dcim.site","db_table":"dcim_site","extra":1}]`))
 	})
@@ -156,6 +161,7 @@ func TestModelsHitsCorrectPath(t *testing.T) {
 }
 
 func TestModelSchemaHitsCorrectPath(t *testing.T) {
+	t.Parallel()
 	srv := testutil.NewServer(t, func(w http.ResponseWriter, r *http.Request) {
 		w.Write([]byte(siteSchemaJSON))
 	})

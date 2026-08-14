@@ -105,6 +105,7 @@ var (
 // its union covers. A compile-time assertion proves the method set exists; this
 // proves the option actually applies through it.
 func TestNamedUnionsAreUsableAsTheirMembers(t *testing.T) {
+	t.Parallel()
 	t.Run("WriteOption reaches Load and Delete", func(t *testing.T) {
 		opt := WithDryRun()
 
@@ -186,6 +187,7 @@ func TestNamedUnionsAreUsableAsTheirMembers(t *testing.T) {
 }
 
 func TestLoadOptionsSetFormFields(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name string
 		opt  LoadOption
@@ -224,6 +226,7 @@ func TestLoadOptionsSetFormFields(t *testing.T) {
 }
 
 func TestConflictFieldsAreRepeatedNotJoined(t *testing.T) {
+	t.Parallel()
 	r := newTestRequest()
 	WithConflictFields("name", "site_id", "tenant_id").applyLoad(r)
 
@@ -239,6 +242,7 @@ func TestConflictFieldsAreRepeatedNotJoined(t *testing.T) {
 }
 
 func TestKeyFieldsAreRepeatedNotJoined(t *testing.T) {
+	t.Parallel()
 	r := newTestRequest()
 	WithKeyFields("name", "site_id").applyDelete(r)
 
@@ -249,6 +253,7 @@ func TestKeyFieldsAreRepeatedNotJoined(t *testing.T) {
 }
 
 func TestDeleteOptionsSetFormFields(t *testing.T) {
+	t.Parallel()
 	r := newTestRequest()
 	WithCascadeNullableFKs(false).applyDelete(r)
 	if got := r.form.Get("cascade_nullable_fks"); got != "false" {
@@ -257,6 +262,7 @@ func TestDeleteOptionsSetFormFields(t *testing.T) {
 }
 
 func TestPostHooksApplyToLoadAndDelete(t *testing.T) {
+	t.Parallel()
 	hooks := map[string]bool{"fix_counters": false}
 
 	load := newTestRequest()
@@ -273,6 +279,7 @@ func TestPostHooksApplyToLoadAndDelete(t *testing.T) {
 }
 
 func TestExportOptionsFillTheBody(t *testing.T) {
+	t.Parallel()
 	r := newTestRequest()
 	WithFilters(map[string]any{"site_id": 1}).applyExport(r)
 	WithFields("id", "name").applyExport(r)
@@ -302,6 +309,7 @@ func TestExportOptionsFillTheBody(t *testing.T) {
 }
 
 func TestExportOutputPathIsNotSentToServer(t *testing.T) {
+	t.Parallel()
 	r := newTestRequest()
 	WithOutputPath("/tmp/out.jsonl.gz").applyExport(r)
 
@@ -321,6 +329,7 @@ func TestExportOutputPathIsNotSentToServer(t *testing.T) {
 }
 
 func TestWithNoWaitClearsWait(t *testing.T) {
+	t.Parallel()
 	r := newTestRequest()
 	if !r.wait {
 		t.Fatal("wait should default to true")
@@ -332,6 +341,7 @@ func TestWithNoWaitClearsWait(t *testing.T) {
 }
 
 func TestPollOptions(t *testing.T) {
+	t.Parallel()
 	r := newTestRequest()
 	WithPollInterval(250 * time.Millisecond).applyWait(r)
 	WithPollTimeout(30 * time.Second).applyWait(r)
@@ -353,6 +363,7 @@ func TestPollOptions(t *testing.T) {
 }
 
 func TestWithProgressAppliesToRequestAndClient(t *testing.T) {
+	t.Parallel()
 	called := 0
 	fn := func(Progress) { called++ }
 
@@ -376,6 +387,7 @@ func TestWithProgressAppliesToRequestAndClient(t *testing.T) {
 }
 
 func TestTemplateOption(t *testing.T) {
+	t.Parallel()
 	r := newTestRequest()
 	if r.includeOptional {
 		t.Fatal("includeOptional should default to false")
@@ -387,6 +399,7 @@ func TestTemplateOption(t *testing.T) {
 }
 
 func TestClientOptions(t *testing.T) {
+	t.Parallel()
 	var cfg clientConfig
 	WithBaseURL("http://netbox:8080/").applyClient(&cfg)
 	WithToken("nbt_abc.def").applyClient(&cfg)

@@ -7,6 +7,10 @@ on:
     branches: [main]
 
 env:
+  # Must stay at 1.25 or above: jobs_synctest_test.go is gated behind
+  # //go:build go1.25 and holds the deterministic timing tests. A lower value
+  # here would silently exclude them rather than fail, so the guard step in the
+  # test job asserts they ran.
   GO_VERSION: "1.26.5"
 
 jobs:
@@ -20,11 +24,23 @@ jobs:
           go-version: ${{ env.GO_VERSION }}
 
       - name: Test library
-        run: go test -race -coverprofile=coverage.txt ./...
+        run: go test -race -shuffle=on -coverprofile=coverage.txt ./...
 
       - name: Test examples
         working-directory: examples
-        run: go test -race ./...
+        run: go test -race -shuffle=on ./...
+
+      # The synctest timing tests are behind //go:build go1.25, so a toolchain
+      # below that excludes them silently and the suite still passes. This makes
+      # that a failure instead.
+      - name: Assert the deterministic timing tests ran
+        run: |
+          out=$(go test -run 'TestDefaultPollIntervalIsOneSecond' -v . 2>&1)
+          echo "$out"
+          if ! grep -q -- '--- PASS: TestDefaultPollIntervalIsOneSecond' <<<"$out"; then
+            echo "::error::synctest timing tests did not run; GO_VERSION must be >= 1.25" >&2
+            exit 1
+          fi
 
   build:
     runs-on: ubuntu-latest

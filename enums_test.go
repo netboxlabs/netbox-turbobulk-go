@@ -17,6 +17,7 @@ import (
 // copied onto the form or body by the owning method, so this is the test that
 // would catch that copy being dropped.
 func TestEnumOptionsReachTheWire(t *testing.T) {
+	t.Parallel()
 	t.Run("load defaults and overrides", func(t *testing.T) {
 		for _, tc := range []struct {
 			name               string
@@ -88,6 +89,7 @@ func TestEnumOptionsReachTheWire(t *testing.T) {
 // this, a misspelled format produced a local filename with the wrong suffix and
 // a server-side error instead of a clear client-side one.
 func TestUnknownEnumValueRejected(t *testing.T) {
+	t.Parallel()
 	dataPath := writeTempData(t, "rows.jsonl", "{}\n")
 
 	cases := []struct {
@@ -144,6 +146,7 @@ func TestUnknownEnumValueRejected(t *testing.T) {
 }
 
 func TestStatusPredicates(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		status     Status
 		isTerminal bool
@@ -177,6 +180,7 @@ func TestStatusPredicates(t *testing.T) {
 // branch. The old switch enumerated "errored" and "failed", so it was already
 // correct here; the predicates have to preserve that.
 func TestUnknownStatusDoesNotEndPolling(t *testing.T) {
+	t.Parallel()
 	var calls int
 	srv := testutil.NewServer(t, func(w http.ResponseWriter, r *http.Request) {
 		calls++
@@ -204,6 +208,7 @@ func TestUnknownStatusDoesNotEndPolling(t *testing.T) {
 // status it has no constant for. Status is received, not sent, so the server is
 // the authority on the set.
 func TestUnknownStatusDecodesUnchanged(t *testing.T) {
+	t.Parallel()
 	var r JobResult
 	if err := json.Unmarshal([]byte(`{"job_id":"x","status":"some_future_status"}`), &r); err != nil {
 		t.Fatalf("Unmarshal: %v", err)

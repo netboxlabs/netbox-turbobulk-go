@@ -15,6 +15,7 @@ import (
 )
 
 func TestRESTGetNormalizesEndpointAndParams(t *testing.T) {
+	t.Parallel()
 	srv := testutil.NewServer(t, func(w http.ResponseWriter, r *http.Request) {
 		w.Write([]byte(`{"count":1,"results":[{"id":1}]}`))
 	})
@@ -37,6 +38,7 @@ func TestRESTGetNormalizesEndpointAndParams(t *testing.T) {
 }
 
 func TestRESTGetAllFollowsPagination(t *testing.T) {
+	t.Parallel()
 	var srvURL string
 	srv := testutil.NewServer(t, func(w http.ResponseWriter, r *http.Request) {
 		offset := r.URL.Query().Get("offset")
@@ -71,6 +73,7 @@ func TestRESTGetAllFollowsPagination(t *testing.T) {
 }
 
 func TestRESTGetAllStopsOnEmptyNext(t *testing.T) {
+	t.Parallel()
 	srv := testutil.NewServer(t, func(w http.ResponseWriter, r *http.Request) {
 		w.Write([]byte(`{"results":[{"id":1}],"next":""}`))
 	})
@@ -89,6 +92,7 @@ func TestRESTGetAllStopsOnEmptyNext(t *testing.T) {
 }
 
 func TestRESTGetAllHandlesLongAscendingSequence(t *testing.T) {
+	t.Parallel()
 	var srvURL string
 	nextOffset := map[string]string{"": "1000", "1000": "2000", "2000": "3000"}
 	const wantPages = 4 // offsets "", 1000, 2000, 3000
@@ -124,6 +128,7 @@ func TestRESTGetAllHandlesLongAscendingSequence(t *testing.T) {
 }
 
 func TestRESTGetAllStopsOnConstantOffsetCycle(t *testing.T) {
+	t.Parallel()
 	var srvURL string
 	srv := testutil.NewServer(t, func(w http.ResponseWriter, r *http.Request) {
 		// Every response reports the same next offset no matter what was
@@ -161,6 +166,7 @@ func TestRESTGetAllStopsOnConstantOffsetCycle(t *testing.T) {
 }
 
 func TestRESTGetAllStopsOnAlternatingOffsetCycle(t *testing.T) {
+	t.Parallel()
 	var srvURL string
 	srv := testutil.NewServer(t, func(w http.ResponseWriter, r *http.Request) {
 		// Ping-pongs between offset 0 and 1000 forever: offset=0 -> 1000 ->
@@ -281,6 +287,7 @@ func TestRESTGetAllHonorsCallerLimitAsPageSize(t *testing.T) {
 }
 
 func TestRESTGetAllDoesNotMutateCallerParams(t *testing.T) {
+	t.Parallel()
 	srv := testutil.NewServer(t, func(w http.ResponseWriter, r *http.Request) {
 		w.Write([]byte(`{"results":[{"id":1}],"next":""}`))
 	})
@@ -307,6 +314,7 @@ func TestRESTGetAllDoesNotMutateCallerParams(t *testing.T) {
 }
 
 func TestContentTypeIDReturnsMatch(t *testing.T) {
+	t.Parallel()
 	srv := testutil.NewServer(t, func(w http.ResponseWriter, r *http.Request) {
 		w.Write([]byte(`{"results":[{"id":42,"app_label":"dcim","model":"interface"}]}`))
 	})
@@ -330,6 +338,7 @@ func TestContentTypeIDReturnsMatch(t *testing.T) {
 }
 
 func TestContentTypeIDNotFound(t *testing.T) {
+	t.Parallel()
 	srv := testutil.NewServer(t, func(w http.ResponseWriter, r *http.Request) {
 		w.Write([]byte(`{"results":[]}`))
 	})
@@ -391,6 +400,7 @@ func TestContentTypeIDRejectsMismatchedResponse(t *testing.T) {
 }
 
 func TestContentTypeIDMalformedResponses(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name string
 		body string

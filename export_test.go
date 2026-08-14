@@ -15,6 +15,7 @@ import (
 )
 
 func TestExportSendsJSONBodyWithDefaults(t *testing.T) {
+	t.Parallel()
 	srv := testutil.NewServer(t, func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
 		w.Write([]byte(`{"cached":false,"data_changed":true}`))
@@ -52,6 +53,7 @@ func TestExportSendsJSONBodyWithDefaults(t *testing.T) {
 }
 
 func TestExportHandles304NotModified(t *testing.T) {
+	t.Parallel()
 	srv := testutil.NewServer(t, func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNotModified)
 	})
@@ -70,6 +72,7 @@ func TestExportHandles304NotModified(t *testing.T) {
 }
 
 func TestExportCacheHitDownloadsFile(t *testing.T) {
+	t.Parallel()
 	srv := testutil.NewServer(t, func(w http.ResponseWriter, r *http.Request) {
 		if strings.Contains(r.URL.Path, "/cache/") {
 			w.Write([]byte("cached rows"))
@@ -102,6 +105,7 @@ func TestExportCacheHitDownloadsFile(t *testing.T) {
 }
 
 func TestExportCacheMissPollsThenDownloads(t *testing.T) {
+	t.Parallel()
 	srv := testutil.NewServer(t, func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case strings.HasSuffix(r.URL.Path, "/download/"):
@@ -131,6 +135,7 @@ func TestExportCacheMissPollsThenDownloads(t *testing.T) {
 }
 
 func TestExportDownloadURLPrecedence(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name     string
 		jobBody  string
@@ -182,6 +187,7 @@ func TestExportDownloadURLPrecedence(t *testing.T) {
 }
 
 func TestExportNon2xxIsHTTPError(t *testing.T) {
+	t.Parallel()
 	srv := testutil.NewServer(t, func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusInternalServerError)
 		w.Write([]byte(`{"detail":"boom"}`))
@@ -199,6 +205,7 @@ func TestExportNon2xxIsHTTPError(t *testing.T) {
 }
 
 func TestExportWithNoWaitReturnsSubmitResponseWithoutDownloading(t *testing.T) {
+	t.Parallel()
 	srv := testutil.NewServer(t, func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusAccepted)
 		w.Write([]byte(`{"job_id":"j1","status":"pending","cached":false}`))
@@ -242,6 +249,7 @@ func TestExportWithNoWaitReturnsSubmitResponseWithoutDownloading(t *testing.T) {
 // asked. Comparing whole payloads is what catches an omitempty added to the wrong
 // field later.
 func TestExportBodyWireForm(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name string
 		opts []ExportOption
@@ -303,6 +311,7 @@ func TestExportBodyWireForm(t *testing.T) {
 }
 
 func TestPresignedFailureIsNotAnAuthError(t *testing.T) {
+	t.Parallel()
 	for _, status := range []int{http.StatusForbidden, http.StatusUnauthorized} {
 		t.Run(http.StatusText(status), func(t *testing.T) {
 			storage := testutil.NewServer(t, func(w http.ResponseWriter, r *http.Request) {
@@ -357,6 +366,7 @@ func TestPresignedFailureIsNotAnAuthError(t *testing.T) {
 // download that fails at NetBox, with no redirect involved, still reports
 // *AuthError with the hint.
 func TestNetBoxDownloadFailureIsStillAnAuthError(t *testing.T) {
+	t.Parallel()
 	srv := testutil.NewServer(t, func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusForbidden)
 		w.Write([]byte(`{"detail":"Invalid token"}`))
@@ -376,6 +386,7 @@ func TestNetBoxDownloadFailureIsStillAnAuthError(t *testing.T) {
 }
 
 func TestDownloadFollowsRedirectWithoutAuthHeader(t *testing.T) {
+	t.Parallel()
 	var presignedAuth string
 	var presignedHit bool
 	storage := testutil.NewServer(t, func(w http.ResponseWriter, r *http.Request) {
@@ -468,6 +479,7 @@ func TestDownloadNetBox403IsStillAnAuthError(t *testing.T) {
 }
 
 func TestDownloadDirect200WritesFile(t *testing.T) {
+	t.Parallel()
 	srv := testutil.NewServer(t, func(w http.ResponseWriter, r *http.Request) {
 		w.Write([]byte("local file bytes"))
 	})
@@ -485,6 +497,7 @@ func TestDownloadDirect200WritesFile(t *testing.T) {
 }
 
 func TestDownloadRelativeURLPrependsBaseURL(t *testing.T) {
+	t.Parallel()
 	var gotPath string
 	srv := testutil.NewServer(t, func(w http.ResponseWriter, r *http.Request) {
 		gotPath = r.URL.Path
@@ -503,6 +516,7 @@ func TestDownloadRelativeURLPrependsBaseURL(t *testing.T) {
 }
 
 func TestDownloadErrorPropagates(t *testing.T) {
+	t.Parallel()
 	srv := testutil.NewServer(t, func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNotFound)
 		w.Write([]byte(`{"detail":"no such job"}`))
@@ -521,6 +535,7 @@ func TestDownloadErrorPropagates(t *testing.T) {
 }
 
 func TestDownloadTempFileSuffixByFormat(t *testing.T) {
+	t.Parallel()
 	srv := testutil.NewServer(t, func(w http.ResponseWriter, r *http.Request) {
 		w.Write([]byte("x"))
 	})
@@ -539,6 +554,7 @@ func TestDownloadTempFileSuffixByFormat(t *testing.T) {
 }
 
 func TestCheckExportCacheDoesNotDownload(t *testing.T) {
+	t.Parallel()
 	srv := testutil.NewServer(t, func(w http.ResponseWriter, r *http.Request) {
 		w.Write([]byte(`{"cached":true,"cache_key":"k1","download_url":"/should/not/be/fetched/"}`))
 	})

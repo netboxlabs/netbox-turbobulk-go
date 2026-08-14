@@ -17,6 +17,7 @@ import (
 )
 
 func TestNewWithExplicitArgs(t *testing.T) {
+	t.Parallel()
 	c, err := New(WithBaseURL("http://netbox:8080"), WithToken("test-token"))
 	if err != nil {
 		t.Fatalf("New: %v", err)
@@ -30,6 +31,7 @@ func TestNewWithExplicitArgs(t *testing.T) {
 }
 
 func TestNewStripsTrailingSlash(t *testing.T) {
+	t.Parallel()
 	c, err := New(WithBaseURL("http://netbox:8080/"), WithToken("test-token"))
 	if err != nil {
 		t.Fatalf("New: %v", err)
@@ -238,6 +240,7 @@ func probe(t *testing.T, c *Client) error {
 }
 
 func TestAuthHeaderForV2Token(t *testing.T) {
+	t.Parallel()
 	srv := testutil.NewServer(t, func(w http.ResponseWriter, r *http.Request) {
 		w.Write([]byte(`[]`))
 	})
@@ -253,6 +256,7 @@ func TestAuthHeaderForV2Token(t *testing.T) {
 }
 
 func TestAuthHeaderForV1Token(t *testing.T) {
+	t.Parallel()
 	srv := testutil.NewServer(t, func(w http.ResponseWriter, r *http.Request) {
 		w.Write([]byte(`[]`))
 	})
@@ -268,6 +272,7 @@ func TestAuthHeaderForV1Token(t *testing.T) {
 }
 
 func TestAuthError403WithNonNBTTokenIncludesHint(t *testing.T) {
+	t.Parallel()
 	srv := testutil.NewServer(t, func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusForbidden)
 		w.Write([]byte(`{"detail":"Invalid v1 token"}`))
@@ -288,6 +293,7 @@ func TestAuthError403WithNonNBTTokenIncludesHint(t *testing.T) {
 }
 
 func TestAuthError403WithNBTTokenHasNoHint(t *testing.T) {
+	t.Parallel()
 	srv := testutil.NewServer(t, func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusForbidden)
 		w.Write([]byte(`{"detail":"Invalid v2 token"}`))
@@ -309,6 +315,7 @@ func TestAuthError403WithNBTTokenHasNoHint(t *testing.T) {
 }
 
 func TestAuthError401WithNonNBTTokenIncludesHint(t *testing.T) {
+	t.Parallel()
 	srv := testutil.NewServer(t, func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusUnauthorized)
 		w.Write([]byte(`{"detail":"Invalid v1 token"}`))
@@ -322,6 +329,7 @@ func TestAuthError401WithNonNBTTokenIncludesHint(t *testing.T) {
 }
 
 func TestWritesDisabledIsNotAnAuthError(t *testing.T) {
+	t.Parallel()
 	srv := testutil.NewServer(t, func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusForbidden)
 		w.Write([]byte(`{"detail":"TurboBulk write operations are disabled. Set 'enable_writes' to True in PLUGINS_CONFIG to enable."}`))
@@ -346,6 +354,7 @@ func TestWritesDisabledIsNotAnAuthError(t *testing.T) {
 }
 
 func TestNonAuthErrorIsHTTPError(t *testing.T) {
+	t.Parallel()
 	srv := testutil.NewServer(t, func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusInternalServerError)
 		w.Write([]byte(`{"error":"boom"}`))
@@ -368,6 +377,7 @@ func TestNonAuthErrorIsHTTPError(t *testing.T) {
 // client — or logged a struct with a client in it — wrote a usable NetBox token
 // to disk.
 func TestClientStringRedactsToken(t *testing.T) {
+	t.Parallel()
 	const secret = "nbt_keyid.plaintextsecretvalue"
 	c := &Client{BaseURL: "https://nb.example.com", Token: secret}
 
@@ -405,6 +415,7 @@ func TestClientStringRedactsToken(t *testing.T) {
 // against NetBox 4.5+ is the single most common cause and AuthError's hint exists
 // for exactly that.
 func TestClientStringReportsTokenShape(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name  string
 		token string
@@ -427,6 +438,7 @@ func TestClientStringReportsTokenShape(t *testing.T) {
 // TestClientStringHandlesNil keeps a nil client from panicking inside fmt, which
 // would turn a stray log line into a %!v(PANIC=...) in someone's output.
 func TestClientStringHandlesNil(t *testing.T) {
+	t.Parallel()
 	var c *Client
 	if got := c.String(); got != "<nil>" {
 		t.Errorf("String() = %q, want %q", got, "<nil>")
@@ -442,6 +454,7 @@ func TestClientStringHandlesNil(t *testing.T) {
 // takes. Asserted so that if a future change adds GoString, this test fails and
 // the doc comment gets corrected with it.
 func TestGoStringStillExposesFields(t *testing.T) {
+	t.Parallel()
 	const secret = "nbt_keyid.plaintextsecretvalue"
 	c := &Client{BaseURL: "https://nb", Token: secret}
 
@@ -460,6 +473,7 @@ func TestGoStringStillExposesFields(t *testing.T) {
 // asserting the opposite of the contract. What is exercised is the supported
 // case — one client, many goroutines, mixed read and write operations.
 func TestClientIsSafeForConcurrentUse(t *testing.T) {
+	t.Parallel()
 	srv := testutil.NewServer(t, func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case strings.Contains(r.URL.Path, "/jobs/"):
@@ -506,6 +520,7 @@ func TestClientIsSafeForConcurrentUse(t *testing.T) {
 }
 
 func TestAPIPathEscapesSegments(t *testing.T) {
+	t.Parallel()
 	c := &Client{BaseURL: "https://nb.example.com"}
 
 	cases := []struct {
@@ -560,6 +575,7 @@ func TestAPIPathEscapesSegments(t *testing.T) {
 // escaped "%2F" reappears there as "/" and looks exactly like the unescaped
 // value that used to rewrite the target.
 func TestPathSegmentsEscapedOnTheWire(t *testing.T) {
+	t.Parallel()
 	const traversal = "../../../api/dcim/sites"
 
 	t.Run("JobStatus", func(t *testing.T) {

@@ -10,6 +10,7 @@ import (
 )
 
 func TestCreateAndReadRoundTrip(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "sites.parquet")
 	cols := map[string][]any{
 		"name":   {"site-1", "site-2", "site-3"},
@@ -47,6 +48,7 @@ func TestCreateAndReadRoundTrip(t *testing.T) {
 // A Go zero value must survive the round trip. With parquet.Optional nodes,
 // false would come back as nil.
 func TestZeroValuesSurviveRoundTrip(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "zeros.parquet")
 	cols := map[string][]any{
 		"flag": {false, true, false},
@@ -78,6 +80,7 @@ func TestZeroValuesSurviveRoundTrip(t *testing.T) {
 }
 
 func TestRowCountReadsMetadataOnly(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "c.parquet")
 	ids := make([]any, 250)
 	for i := range ids {
@@ -97,6 +100,7 @@ func TestRowCountReadsMetadataOnly(t *testing.T) {
 }
 
 func TestCreatePK(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "ids.parquet")
 	if err := CreatePK([]int{10, 20, 30}, path); err != nil {
 		t.Fatalf("CreatePK: %v", err)
@@ -115,6 +119,7 @@ func TestCreatePK(t *testing.T) {
 }
 
 func TestMerge(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	a := filepath.Join(dir, "a.parquet")
 	b := filepath.Join(dir, "b.parquet")
@@ -140,6 +145,7 @@ func TestMerge(t *testing.T) {
 }
 
 func TestCreateRejectsRaggedColumns(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "ragged.parquet")
 	err := Create(map[string][]any{
 		"a": {int64(1), int64(2)},
@@ -151,6 +157,7 @@ func TestCreateRejectsRaggedColumns(t *testing.T) {
 }
 
 func TestCreateRejectsEmptyInput(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "empty.parquet")
 	if err := Create(map[string][]any{}, path); err == nil {
 		t.Fatal("Create accepted an empty column map")
@@ -158,6 +165,7 @@ func TestCreateRejectsEmptyInput(t *testing.T) {
 }
 
 func TestSchemaHelpersNameExpectedColumns(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name string
 		got  []string
@@ -192,6 +200,7 @@ func TestSchemaHelpersNameExpectedColumns(t *testing.T) {
 // a page's CRC32 checksum, so decoding that page must fail with a real error
 // — not a short, silently-partial result and a nil error, and not io.EOF.
 func TestReadReturnsErrorOnCorruptData(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "corrupt.parquet")
 
 	// Enough rows of a long-ish string that the column occupies many pages,

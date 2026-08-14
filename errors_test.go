@@ -17,6 +17,7 @@ import (
 )
 
 func TestAllErrorsUnwrapToSentinel(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name string
 		err  error
@@ -45,6 +46,7 @@ func TestAllErrorsUnwrapToSentinel(t *testing.T) {
 // standard-library sentinel is "pkg: description": "os: process already
 // finished", "gzip: invalid checksum", "http: connection has been hijacked".
 func TestSentinelMessageIsDescriptive(t *testing.T) {
+	t.Parallel()
 	const prefix = "turbobulk: "
 	got := ErrTurboBulk.Error()
 
@@ -66,6 +68,7 @@ func TestSentinelMessageIsDescriptive(t *testing.T) {
 // above alludes to: ErrTurboBulk is reported by Unwrap, not embedded in any
 // message, so changing its text cannot change what callers see printed.
 func TestSentinelTextDoesNotLeakIntoErrorStrings(t *testing.T) {
+	t.Parallel()
 	cases := []error{
 		&AuthError{StatusCode: 401},
 		&JobFailedError{Msg: "turbobulk: job failed: boom"},
@@ -90,6 +93,7 @@ func TestSentinelTextDoesNotLeakIntoErrorStrings(t *testing.T) {
 // carry it in the message they are constructed with, so this test asserts the
 // observable result rather than either mechanism.
 func TestAllErrorMessagesArePackagePrefixed(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name string
 		err  error
@@ -115,6 +119,7 @@ func TestAllErrorMessagesArePackagePrefixed(t *testing.T) {
 // ValidationError was a dead end: the cause was formatted into Msg and then
 // dropped, so a caller had nothing to branch on but the message text.
 func TestValidationErrorUnwrapsCause(t *testing.T) {
+	t.Parallel()
 	err := &ValidationError{Msg: "turbobulk: opening data file", Err: fs.ErrNotExist}
 
 	if !errors.Is(err, ErrTurboBulk) {
@@ -132,6 +137,7 @@ func TestValidationErrorUnwrapsCause(t *testing.T) {
 // return a nil element: errors.Is and errors.As treat a nil in the chain as a
 // live match target, so errors.Is(err, nil) would start reporting true.
 func TestValidationErrorWithoutCause(t *testing.T) {
+	t.Parallel()
 	err := &ValidationError{Msg: "turbobulk: API token required"}
 
 	if !errors.Is(err, ErrTurboBulk) {
@@ -156,6 +162,7 @@ func TestValidationErrorWithoutCause(t *testing.T) {
 // missing data file from one it is not permitted to read, without matching on
 // message text.
 func TestLoadMissingFileIsDistinguishable(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 
 	missing := filepath.Join(dir, "absent.jsonl")
@@ -213,6 +220,7 @@ func TestLoadMissingFileIsDistinguishable(t *testing.T) {
 // used to format a cause into Msg and drop it, so a *json.SyntaxError from a
 // malformed response body is now reachable with errors.As.
 func TestValidationErrorUnwrapsEncodingFailures(t *testing.T) {
+	t.Parallel()
 	srv := testutil.NewServer(t, func(w http.ResponseWriter, r *http.Request) {
 		w.Write([]byte(`{"job_id": not valid json`))
 	})
@@ -251,6 +259,7 @@ func TestValidationErrorUnwrapsEncodingFailures(t *testing.T) {
 // just encode an allowlist restating the code. Those are asserted individually
 // below.
 func TestErrorStringsAreSingleLine(t *testing.T) {
+	t.Parallel()
 	multiline := "boom\n\nTraceback (most recent call last):\n  File \"x.py\"\r\n    raise"
 
 	cases := []struct {
@@ -293,6 +302,7 @@ func TestErrorStringsAreSingleLine(t *testing.T) {
 // TestErrorStringsAreNotCapitalized covers the messages this package authors
 // itself, which the rule's proper-noun exception does not excuse.
 func TestErrorStringsAreNotCapitalized(t *testing.T) {
+	t.Parallel()
 	t.Run("auth", func(t *testing.T) {
 		got := (&AuthError{StatusCode: 401}).Error()
 		if want := "turbobulk: 401 authentication failed"; got != want {
@@ -321,6 +331,7 @@ func TestErrorStringsAreNotCapitalized(t *testing.T) {
 }
 
 func TestCollapseSpace(t *testing.T) {
+	t.Parallel()
 	cases := []struct{ in, want string }{
 		{"", ""},
 		{"already one line", "already one line"},
@@ -350,6 +361,7 @@ func TestCollapseSpace(t *testing.T) {
 // presentation concern only: the raw bytes remain available for a caller that
 // wants to parse or print them in full.
 func TestHTTPErrorBodyStaysVerbatimOnTheField(t *testing.T) {
+	t.Parallel()
 	raw := "{\n  \"detail\": \"nope\"\n}"
 	err := &HTTPError{StatusCode: 400, Status: "400 Bad Request", Body: []byte(raw)}
 
@@ -362,6 +374,7 @@ func TestHTTPErrorBodyStaysVerbatimOnTheField(t *testing.T) {
 }
 
 func TestErrorsAsSpecificTypes(t *testing.T) {
+	t.Parallel()
 	var wrapped error = fmt.Errorf("context: %w", &AuthError{StatusCode: 401, Detail: "bad token"})
 
 	var authErr *AuthError
@@ -379,6 +392,7 @@ func TestErrorsAsSpecificTypes(t *testing.T) {
 }
 
 func TestConnectionErrorUnwrapsTransportError(t *testing.T) {
+	t.Parallel()
 	err := &ConnectionError{Op: "poll", Err: context.DeadlineExceeded}
 
 	if !errors.Is(err, ErrTurboBulk) {
@@ -390,6 +404,7 @@ func TestConnectionErrorUnwrapsTransportError(t *testing.T) {
 }
 
 func TestAuthErrorIncludesHint(t *testing.T) {
+	t.Parallel()
 	err := &AuthError{StatusCode: 403, Detail: "Invalid v1 token", Hint: "use nbt_ prefix"}
 	got := err.Error()
 	for _, want := range []string{"403", "Invalid v1 token", "use nbt_ prefix"} {
@@ -400,6 +415,7 @@ func TestAuthErrorIncludesHint(t *testing.T) {
 }
 
 func TestJobFailedErrorCarriesResult(t *testing.T) {
+	t.Parallel()
 	res := &JobResult{JobID: "abc", Status: "errored"}
 	err := &JobFailedError{Msg: "job failed", Result: res}
 	if err.Result.JobID != "abc" {
@@ -408,6 +424,7 @@ func TestJobFailedErrorCarriesResult(t *testing.T) {
 }
 
 func TestHTTPErrorBodyShortNotTruncated(t *testing.T) {
+	t.Parallel()
 	body := "short body text"
 	err := &HTTPError{StatusCode: 400, Status: "400 Bad Request", Body: []byte(body)}
 	got := err.Error()
@@ -420,6 +437,7 @@ func TestHTTPErrorBodyShortNotTruncated(t *testing.T) {
 }
 
 func TestHTTPErrorBodyOverLimitTruncated(t *testing.T) {
+	t.Parallel()
 	body := strings.Repeat("x", 600)
 	err := &HTTPError{StatusCode: 500, Status: "500 Internal Server Error", Body: []byte(body)}
 	got := err.Error()
@@ -432,6 +450,7 @@ func TestHTTPErrorBodyOverLimitTruncated(t *testing.T) {
 }
 
 func TestTruncateBoundary(t *testing.T) {
+	t.Parallel()
 	exactly512 := strings.Repeat("a", 512)
 	if got := truncate(exactly512, 512); got != exactly512 {
 		t.Errorf("truncate(<512 bytes>, 512) = %q, want the input unchanged", got)
@@ -445,6 +464,7 @@ func TestTruncateBoundary(t *testing.T) {
 }
 
 func TestTruncateIsRuneAware(t *testing.T) {
+	t.Parallel()
 	// "é" is a two-byte UTF-8 sequence (0xC3 0xA9). Positioning it so its
 	// first byte lands at index 511 puts its continuation byte exactly at
 	// the n=512 cut point, which would split the rune if truncate cut on a

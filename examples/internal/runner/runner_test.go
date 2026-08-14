@@ -14,6 +14,7 @@ import (
 )
 
 func TestParseReadsFlags(t *testing.T) {
+	t.Parallel()
 	f := Parse("test", []string{"--url", "http://nb:8080", "--token", "tok", "--prefix", "px", "--count", "7"})
 
 	if f.URL != "http://nb:8080" {
@@ -34,6 +35,7 @@ func TestParseReadsFlags(t *testing.T) {
 }
 
 func TestParseDefaults(t *testing.T) {
+	t.Parallel()
 	f := Parse("test", nil)
 	if f.Prefix != "test" {
 		t.Errorf("Prefix = %q, want the example name as the default", f.Prefix)
@@ -44,6 +46,7 @@ func TestParseDefaults(t *testing.T) {
 }
 
 func TestParseCleanupFlag(t *testing.T) {
+	t.Parallel()
 	f := Parse("test", []string{"--cleanup"})
 	if !f.Cleanup {
 		t.Error("Cleanup = false after --cleanup")
@@ -51,6 +54,7 @@ func TestParseCleanupFlag(t *testing.T) {
 }
 
 func TestSectionFormatting(t *testing.T) {
+	t.Parallel()
 	var buf bytes.Buffer
 	Section(&buf, "STEP 1: EXPORT")
 
@@ -71,6 +75,7 @@ func TestSectionFormatting(t *testing.T) {
 }
 
 func TestTempPathJoinsSystemTempDir(t *testing.T) {
+	t.Parallel()
 	got := TempPath("hello_sites.jsonl.gz")
 	if !strings.HasSuffix(got, "hello_sites.jsonl.gz") {
 		t.Errorf("TempPath = %q, missing the filename", got)
@@ -150,6 +155,7 @@ func runFatalSubprocess(t *testing.T, testName, caseName string) (exitCode int, 
 }
 
 func TestFatalPlainError(t *testing.T) {
+	t.Parallel()
 	if os.Getenv(fatalCaseEnv) == "plain" {
 		Fatal(errors.New("boom"))
 		return
@@ -165,6 +171,7 @@ func TestFatalPlainError(t *testing.T) {
 }
 
 func TestFatalJobFailedFullResult(t *testing.T) {
+	t.Parallel()
 	if os.Getenv(fatalCaseEnv) == "full" {
 		Fatal(&turbobulk.JobFailedError{
 			Msg: "job failed",
@@ -194,6 +201,7 @@ func TestFatalJobFailedFullResult(t *testing.T) {
 }
 
 func TestFatalJobFailedNilResult(t *testing.T) {
+	t.Parallel()
 	if os.Getenv(fatalCaseEnv) == "nil-result" {
 		// Result is nil: Fatal must not dereference it.
 		Fatal(&turbobulk.JobFailedError{Msg: "job failed, no result"})
@@ -210,6 +218,7 @@ func TestFatalJobFailedNilResult(t *testing.T) {
 }
 
 func TestFatalJobFailedNilData(t *testing.T) {
+	t.Parallel()
 	if os.Getenv(fatalCaseEnv) == "nil-data" {
 		// Result.Data is nil: Fatal must not dereference it.
 		Fatal(&turbobulk.JobFailedError{
@@ -235,6 +244,7 @@ func TestFatalJobFailedNilData(t *testing.T) {
 }
 
 func TestIntFieldWholeNumber(t *testing.T) {
+	t.Parallel()
 	id, ok := IntField(map[string]any{"id": float64(42)}, "id")
 	if !ok {
 		t.Fatal("ok = false, want true for a whole-number float64")
@@ -245,6 +255,7 @@ func TestIntFieldWholeNumber(t *testing.T) {
 }
 
 func TestIntFieldMissingKey(t *testing.T) {
+	t.Parallel()
 	_, ok := IntField(map[string]any{"id": float64(42)}, "missing")
 	if ok {
 		t.Error("ok = true, want false for a missing key")
@@ -252,6 +263,7 @@ func TestIntFieldMissingKey(t *testing.T) {
 }
 
 func TestIntFieldStringValue(t *testing.T) {
+	t.Parallel()
 	_, ok := IntField(map[string]any{"id": "42"}, "id")
 	if ok {
 		t.Error("ok = true, want false when the value is a string, not a float64")
@@ -259,6 +271,7 @@ func TestIntFieldStringValue(t *testing.T) {
 }
 
 func TestIntFieldNilValue(t *testing.T) {
+	t.Parallel()
 	_, ok := IntField(map[string]any{"id": nil}, "id")
 	if ok {
 		t.Error("ok = true, want false when the value is nil")
@@ -266,6 +279,7 @@ func TestIntFieldNilValue(t *testing.T) {
 }
 
 func TestIntFieldNonIntegralFloat(t *testing.T) {
+	t.Parallel()
 	// 1.5 cannot be an ID. IntField reports it as absent (ok = false) rather
 	// than truncating to 1, since silently swapping in a different, valid-
 	// looking ID would be worse than the caller noticing the field wasn't
@@ -277,6 +291,7 @@ func TestIntFieldNonIntegralFloat(t *testing.T) {
 }
 
 func TestFatalJobFailedNilDataError(t *testing.T) {
+	t.Parallel()
 	if os.Getenv(fatalCaseEnv) == "nil-data-error" {
 		// Result.Data.Error is nil: Fatal must not dereference it.
 		Fatal(&turbobulk.JobFailedError{

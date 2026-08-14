@@ -79,6 +79,7 @@ func jobServer(t *testing.T) (*testutil.Server, *Client) {
 }
 
 func TestLoadSendsDefaultFormFields(t *testing.T) {
+	t.Parallel()
 	srv, c := jobServer(t)
 	path := writeTempData(t, "sites.jsonl", `{"name":"s1"}`+"\n")
 
@@ -113,6 +114,7 @@ func TestLoadSendsDefaultFormFields(t *testing.T) {
 }
 
 func TestLoadPostsToLoadEndpoint(t *testing.T) {
+	t.Parallel()
 	srv, c := jobServer(t)
 	path := writeTempData(t, "d.jsonl", "{}\n")
 
@@ -125,6 +127,7 @@ func TestLoadPostsToLoadEndpoint(t *testing.T) {
 }
 
 func TestLoadConflictFieldsAreRepeatedOnTheWire(t *testing.T) {
+	t.Parallel()
 	srv, c := jobServer(t)
 	path := writeTempData(t, "d.jsonl", "{}\n")
 
@@ -150,6 +153,7 @@ func TestLoadConflictFieldsAreRepeatedOnTheWire(t *testing.T) {
 }
 
 func TestLoadConflictConstraint(t *testing.T) {
+	t.Parallel()
 	srv, c := jobServer(t)
 	path := writeTempData(t, "d.jsonl", "{}\n")
 
@@ -168,6 +172,7 @@ func TestLoadConflictConstraint(t *testing.T) {
 }
 
 func TestLoadApplySaveHooks(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name string
 		opts []LoadOption
@@ -206,6 +211,7 @@ func TestLoadApplySaveHooks(t *testing.T) {
 // the server's global setting stands. Both call types are exercised because
 // WithDispatchEvents is a LoadOption and a DeleteOption.
 func TestDispatchEventsTriState(t *testing.T) {
+	t.Parallel()
 	calls := []struct {
 		name string
 		do   func(*Client, string, ...WriteOption) error
@@ -263,6 +269,7 @@ func TestDispatchEventsTriState(t *testing.T) {
 }
 
 func TestLoadPostHooksAreJSONEncoded(t *testing.T) {
+	t.Parallel()
 	srv, c := jobServer(t)
 	path := writeTempData(t, "d.jsonl", "{}\n")
 
@@ -281,6 +288,7 @@ func TestLoadPostHooksAreJSONEncoded(t *testing.T) {
 }
 
 func TestDeletePostHooksAreJSONEncoded(t *testing.T) {
+	t.Parallel()
 	srv, c := jobServer(t)
 	path := writeTempData(t, "ids.jsonl", `{"id":1}`+"\n")
 
@@ -299,6 +307,7 @@ func TestDeletePostHooksAreJSONEncoded(t *testing.T) {
 }
 
 func TestLoadDryRunSetsFieldAndLabel(t *testing.T) {
+	t.Parallel()
 	srv, c := jobServer(t)
 	path := writeTempData(t, "d.jsonl", "{}\n")
 
@@ -322,6 +331,7 @@ func TestLoadDryRunSetsFieldAndLabel(t *testing.T) {
 }
 
 func TestValidateForcesDryRun(t *testing.T) {
+	t.Parallel()
 	srv, c := jobServer(t)
 	path := writeTempData(t, "d.jsonl", "{}\n")
 
@@ -347,6 +357,7 @@ func TestValidateForcesDryRun(t *testing.T) {
 }
 
 func TestDeleteSendsDefaultsAndKeyFields(t *testing.T) {
+	t.Parallel()
 	srv, c := jobServer(t)
 	path := writeTempData(t, "ids.jsonl", `{"id":1}`+"\n")
 
@@ -377,6 +388,7 @@ func TestDeleteSendsDefaultsAndKeyFields(t *testing.T) {
 }
 
 func TestDeleteDryRun(t *testing.T) {
+	t.Parallel()
 	srv, c := jobServer(t)
 	path := writeTempData(t, "ids.jsonl", `{"id":1}`+"\n")
 
@@ -390,6 +402,7 @@ func TestDeleteDryRun(t *testing.T) {
 }
 
 func TestLoadWithNoWaitSkipsPolling(t *testing.T) {
+	t.Parallel()
 	srv, c := jobServer(t)
 	path := writeTempData(t, "d.jsonl", "{}\n")
 
@@ -406,6 +419,7 @@ func TestLoadWithNoWaitSkipsPolling(t *testing.T) {
 }
 
 func TestLoadMissingFileFails(t *testing.T) {
+	t.Parallel()
 	_, c := jobServer(t)
 
 	_, err := c.Load(context.Background(), "dcim.site", "/nonexistent/path.jsonl")

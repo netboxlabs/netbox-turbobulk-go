@@ -7,6 +7,7 @@ import (
 )
 
 func TestDefaultDerivedCounts(t *testing.T) {
+	t.Parallel()
 	c := Default()
 	checks := []struct {
 		name string
@@ -43,6 +44,7 @@ func smallConfig() Config {
 }
 
 func TestDeviceNamesAndCounts(t *testing.T) {
+	t.Parallel()
 	c := smallConfig()
 	devs := c.Devices(1, map[string]int{
 		"gpu-dc-spine-64x400g": 10,
@@ -99,6 +101,7 @@ func TestDeviceNamesAndCounts(t *testing.T) {
 }
 
 func TestInterfaceGeneration(t *testing.T) {
+	t.Parallel()
 	c := smallConfig()
 	devIDs := map[string]int{}
 	id := 100
@@ -155,6 +158,7 @@ func TestInterfaceGeneration(t *testing.T) {
 }
 
 func TestInterfacesSkipUnknownDevices(t *testing.T) {
+	t.Parallel()
 	c := smallConfig()
 	// An empty device map means every lookup misses.
 	ifaces := c.Interfaces(map[string]int{})
@@ -165,6 +169,7 @@ func TestInterfacesSkipUnknownDevices(t *testing.T) {
 }
 
 func TestCableGenerationCountsAndLabels(t *testing.T) {
+	t.Parallel()
 	c := smallConfig()
 
 	// Build a complete interface map so no pair is skipped.
@@ -238,6 +243,7 @@ func TestCableGenerationCountsAndLabels(t *testing.T) {
 }
 
 func TestCablesSkipPairsWithMissingInterfaces(t *testing.T) {
+	t.Parallel()
 	c := smallConfig()
 	// No interfaces at all, so every pair is skipped.
 	cables, terms, err := c.Cables(map[string]int{}, 42)
@@ -256,6 +262,7 @@ func TestCablesSkipPairsWithMissingInterfaces(t *testing.T) {
 }
 
 func TestUpdateTerminationsWithCableIDs(t *testing.T) {
+	t.Parallel()
 	terms := map[string][]any{
 		"cable_id":            {0, 0, 0, 0},
 		"cable_end":           {"A", "B", "A", "B"},
@@ -286,6 +293,7 @@ func TestUpdateTerminationsWithCableIDs(t *testing.T) {
 // conversion, as UpdateTerminationsWithCableIDs's input. Both must agree on
 // map[string][]any.
 func TestCablesChainIntoUpdateTerminations(t *testing.T) {
+	t.Parallel()
 	c := smallConfig()
 
 	ifaceIDs := map[string]int{}
@@ -337,6 +345,7 @@ func TestCablesChainIntoUpdateTerminations(t *testing.T) {
 }
 
 func TestDeviceTypesAndRoles(t *testing.T) {
+	t.Parallel()
 	c := Default()
 
 	types := c.DeviceTypes()
@@ -368,6 +377,7 @@ func TestDeviceTypesAndRoles(t *testing.T) {
 }
 
 func TestSummaryMentionsKeyNumbers(t *testing.T) {
+	t.Parallel()
 	got := Default().Summary()
 	for _, want := range []string{"gpu-dc", "4,384", "34,816"} {
 		if !strings.Contains(got, want) {

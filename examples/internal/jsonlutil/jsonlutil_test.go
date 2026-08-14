@@ -8,6 +8,7 @@ import (
 )
 
 func TestCreateAndReadGzipped(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "sites.jsonl.gz")
 	rows := []map[string]any{
 		{"name": "site-1", "slug": "site-1", "status": "active"},
@@ -31,6 +32,7 @@ func TestCreateAndReadGzipped(t *testing.T) {
 }
 
 func TestCreateAndReadPlain(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "sites.jsonl")
 	rows := []map[string]any{{"name": "site-1"}}
 
@@ -47,6 +49,7 @@ func TestCreateAndReadPlain(t *testing.T) {
 }
 
 func TestReadDetectsGzipByMagicBytesNotExtension(t *testing.T) {
+	t.Parallel()
 	// A gzipped file named .jsonl must still be read correctly. Example 03
 	// relies on this, since exports arrive gzipped under varying names.
 	path := filepath.Join(t.TempDir(), "misleading.jsonl")
@@ -64,6 +67,7 @@ func TestReadDetectsGzipByMagicBytesNotExtension(t *testing.T) {
 }
 
 func TestRowCount(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "r.jsonl.gz")
 	rows := make([]map[string]any, 17)
 	for i := range rows {
@@ -83,6 +87,7 @@ func TestRowCount(t *testing.T) {
 }
 
 func TestCreatePK(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "ids.jsonl.gz")
 	if err := CreatePK([]int{1, 2, 3}, path, true); err != nil {
 		t.Fatalf("CreatePK: %v", err)
@@ -104,6 +109,7 @@ func TestCreatePK(t *testing.T) {
 }
 
 func TestCreateStreaming(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "stream.jsonl.gz")
 
 	seq := func(yield func(map[string]any) bool) {
@@ -127,6 +133,7 @@ func TestCreateStreaming(t *testing.T) {
 }
 
 func TestReadSkipsBlankLines(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "blanks.jsonl")
 	if err := writeRaw(path, "{\"a\":1}\n\n\n{\"a\":2}\n"); err != nil {
 		t.Fatalf("writeRaw: %v", err)
@@ -151,6 +158,7 @@ func writeRaw(path, content string) error {
 // before the first Scan(), this would fail with "token too long" — or worse,
 // silently regress if someone swaps in a bare bufio.NewScanner(r).
 func TestReadAndRowCountHandleLinesBeyondScannerDefault(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "big.jsonl")
 	big := strings.Repeat("x", 200*1024) // 200KB, well past the 64KB default
 	rows := []map[string]any{
@@ -188,6 +196,7 @@ func TestReadAndRowCountHandleLinesBeyondScannerDefault(t *testing.T) {
 // naming the file, rather than silently truncating. Both Read and RowCount
 // construct their own scanner, so both are covered independently.
 func TestReadAndRowCountRejectLineBeyondCap(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "toobig.jsonl")
 	huge := strings.Repeat("y", 17*1024*1024) // exceeds the 16MB cap
 	line := `{"blob":"` + huge + `"}` + "\n"

@@ -15,6 +15,7 @@ import (
 )
 
 func TestJobStatusHitsCorrectPath(t *testing.T) {
+	t.Parallel()
 	srv := testutil.NewServer(t, func(w http.ResponseWriter, r *http.Request) {
 		w.Write([]byte(`{"job_id":"abc-123","status":"completed"}`))
 	})
@@ -33,6 +34,7 @@ func TestJobStatusHitsCorrectPath(t *testing.T) {
 }
 
 func TestWaitForJobPollsUntilCompleted(t *testing.T) {
+	t.Parallel()
 	var calls atomic.Int32
 	srv := testutil.NewServer(t, func(w http.ResponseWriter, r *http.Request) {
 		switch calls.Add(1) {
@@ -62,6 +64,7 @@ func TestWaitForJobPollsUntilCompleted(t *testing.T) {
 }
 
 func TestWaitForJobReportsProgressOnStatusChangeOnly(t *testing.T) {
+	t.Parallel()
 	var calls atomic.Int32
 	srv := testutil.NewServer(t, func(w http.ResponseWriter, r *http.Request) {
 		if calls.Add(1) < 4 {
@@ -137,6 +140,7 @@ func TestWaitForJobProgressResultOnlyOnTerminalEvent(t *testing.T) {
 // precedence (data.error.message, then the top-level error string, then
 // "unknown error") for both server spellings of a terminal failure status.
 func TestWaitForJobTerminalErrorStatuses(t *testing.T) {
+	t.Parallel()
 	for _, status := range []string{"errored", "failed"} {
 		t.Run(status, func(t *testing.T) {
 			t.Run("data_error_message_wins", func(t *testing.T) {
@@ -193,6 +197,7 @@ func waitForJobFailure(t *testing.T, body string) *JobFailedError {
 }
 
 func TestWaitForJobRespectsPollTimeout(t *testing.T) {
+	t.Parallel()
 	srv := testutil.NewServer(t, func(w http.ResponseWriter, r *http.Request) {
 		w.Write([]byte(`{"job_id":"j1","status":"running"}`))
 	})
@@ -217,6 +222,7 @@ func TestWaitForJobRespectsPollTimeout(t *testing.T) {
 // still ends the wait when a status read never gets a response. The deadline
 // check between polls cannot see this case, so the read itself must be bounded.
 func TestWaitForJobPollTimeoutBoundsAHungStatusRead(t *testing.T) {
+	t.Parallel()
 	srv := testutil.NewServer(t, func(w http.ResponseWriter, r *http.Request) {
 		<-r.Context().Done()
 	})
@@ -252,6 +258,7 @@ func TestWaitForJobPollTimeoutBoundsAHungStatusRead(t *testing.T) {
 }
 
 func TestWaitForJobRespectsContextCancellation(t *testing.T) {
+	t.Parallel()
 	srv := testutil.NewServer(t, func(w http.ResponseWriter, r *http.Request) {
 		w.Write([]byte(`{"job_id":"j1","status":"running"}`))
 	})
@@ -270,6 +277,7 @@ func TestWaitForJobRespectsContextCancellation(t *testing.T) {
 }
 
 func TestLogProgressOutputFormat(t *testing.T) {
+	t.Parallel()
 	var buf bytes.Buffer
 	fn := LogProgress(&buf)
 
