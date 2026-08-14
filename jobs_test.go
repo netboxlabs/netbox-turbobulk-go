@@ -135,7 +135,7 @@ func TestWaitForJobProgressResultOnlyOnTerminalEvent(t *testing.T) {
 
 // TestWaitForJobTerminalErrorStatuses covers the full three-tier message
 // precedence (data.error.message, then the top-level error string, then
-// "Unknown error") for both server spellings of a terminal failure status.
+// "unknown error") for both server spellings of a terminal failure status.
 func TestWaitForJobTerminalErrorStatuses(t *testing.T) {
 	for _, status := range []string{"errored", "failed"} {
 		t.Run(status, func(t *testing.T) {
@@ -159,16 +159,16 @@ func TestWaitForJobTerminalErrorStatuses(t *testing.T) {
 				if !strings.Contains(jf.Error(), "top-level boom") {
 					t.Errorf("error = %q, want the top-level error string", jf.Error())
 				}
-				if strings.Contains(jf.Error(), "Unknown error") {
-					t.Errorf("error = %q, should not fall back to \"Unknown error\" when a top-level error string is present", jf.Error())
+				if strings.Contains(jf.Error(), "unknown error") {
+					t.Errorf("error = %q, should not fall back to \"unknown error\" when a top-level error string is present", jf.Error())
 				}
 			})
 
 			t.Run("falls_back_to_unknown_error", func(t *testing.T) {
 				body := fmt.Sprintf(`{"job_id":"j1","status":%q}`, status)
 				jf := waitForJobFailure(t, body)
-				if !strings.Contains(jf.Error(), "Unknown error") {
-					t.Errorf("error = %q, want \"Unknown error\"", jf.Error())
+				if !strings.Contains(jf.Error(), "unknown error") {
+					t.Errorf("error = %q, want \"unknown error\"", jf.Error())
 				}
 			})
 		})

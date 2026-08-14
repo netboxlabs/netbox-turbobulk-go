@@ -295,7 +295,7 @@ func cmdDevices(ctx context.Context, c *turbobulk.Client, cfg topology.Config) e
 	}
 	siteResults, _ := siteResp["results"].([]any)
 	if len(siteResults) == 0 {
-		return &turbobulk.ValidationError{Msg: "turbobulk: site not found. Run 'setup' first."}
+		return &turbobulk.ValidationError{Msg: "turbobulk: site not found - run 'setup' first"}
 	}
 	siteRow, _ := siteResults[0].(map[string]any)
 	siteID, ok := runner.IntField(siteRow, "id")

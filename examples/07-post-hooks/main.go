@@ -126,7 +126,7 @@ func getSiteID(ctx context.Context, c *turbobulk.Client, name string) (int, erro
 			}
 		}
 	}
-	return 0, &turbobulk.ValidationError{Msg: fmt.Sprintf("Site not found: %s", name)}
+	return 0, &turbobulk.ValidationError{Msg: fmt.Sprintf("turbobulk: site not found: %s", name)}
 }
 
 // exampleWithHooks demonstrates bulk load with post-hooks enabled.

@@ -172,13 +172,16 @@ func (c *Client) waitForJob(ctx context.Context, jobID string, r *request) (*Job
 		case result.Status == StatusCompleted:
 			return result, nil
 		case result.Status.IsFailure():
-			msg := "Unknown error"
+			msg := "unknown error"
 			if result.Data != nil && result.Data.Error != nil && result.Data.Error.Message != "" {
 				msg = result.Data.Error.Message
 			} else if result.Error != "" {
 				msg = result.Error
 			}
-			return nil, &JobFailedError{Msg: "turbobulk: job failed: " + msg, Result: result}
+			// The server's text goes through collapseSpace: a traceback or a
+			// multi-line constraint violation would otherwise put newlines in
+			// the error string.
+			return nil, &JobFailedError{Msg: "turbobulk: job failed: " + collapseSpace(msg), Result: result}
 		}
 
 		if err := awaitTick(ctx, jobID, ticker); err != nil {

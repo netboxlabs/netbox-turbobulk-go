@@ -25,12 +25,12 @@ type AuthError struct {
 // Error implements the error interface for AuthError.
 func (e *AuthError) Error() string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "turbobulk: %d Authentication failed", e.StatusCode)
+	fmt.Fprintf(&b, "turbobulk: %d authentication failed", e.StatusCode)
 	if e.Detail != "" {
-		fmt.Fprintf(&b, ": %s", e.Detail)
+		fmt.Fprintf(&b, ": %s", collapseSpace(e.Detail))
 	}
 	if e.Hint != "" {
-		fmt.Fprintf(&b, "\n\n%s", e.Hint)
+		fmt.Fprintf(&b, " (hint: %s)", collapseSpace(e.Hint))
 	}
 	return b.String()
 }
@@ -75,7 +75,7 @@ func (e *ValidationError) Error() string {
 	if e.Err == nil {
 		return e.Msg
 	}
-	return e.Msg + ": " + e.Err.Error()
+	return e.Msg + ": " + collapseSpace(e.Err.Error())
 }
 
 // Unwrap reports ErrTurboBulk and, when set, the underlying cause, so
@@ -99,7 +99,7 @@ type ConnectionError struct {
 
 // Error implements the error interface for ConnectionError.
 func (e *ConnectionError) Error() string {
-	return fmt.Sprintf("turbobulk: %s: %v", e.Op, e.Err)
+	return fmt.Sprintf("turbobulk: %s: %s", e.Op, collapseSpace(fmt.Sprint(e.Err)))
 }
 
 // Unwrap reports both ErrTurboBulk and the wrapped transport error, so
@@ -119,11 +119,31 @@ func (e *HTTPError) Error() string {
 	if len(e.Body) == 0 {
 		return fmt.Sprintf("turbobulk: HTTP %s", e.Status)
 	}
-	return fmt.Sprintf("turbobulk: HTTP %s: %s", e.Status, truncate(string(e.Body), 512))
+	return fmt.Sprintf("turbobulk: HTTP %s: %s", e.Status, truncate(collapseSpace(string(e.Body)), 512))
 }
 
 // Unwrap reports ErrTurboBulk so errors.Is matches the package sentinel.
 func (e *HTTPError) Unwrap() error { return ErrTurboBulk }
+
+// collapseSpace replaces every run of whitespace with a single space and trims
+// the ends. It is applied to text this package did not write — a response body,
+// a server "detail" field, a job's error message, or a wrapped error's own
+// string — before that text goes into an error string.
+//
+// It normalizes only the rendered message. errors.Is and errors.As traverse
+// Unwrap rather than the string, so a wrapped cause stays intact for
+// programmatic inspection.
+//
+// Error strings are printed following other context, so they are expected to be
+// a single line ([Go Code Review Comments: error strings]). A server is free to
+// answer with multi-line HTML or pretty-printed JSON, which would otherwise
+// break the log line the error lands in. The verbatim bytes stay available on
+// the error's own field for a caller that wants them.
+//
+// [Go Code Review Comments: error strings]: https://go.dev/wiki/CodeReviewComments#error-strings
+func collapseSpace(s string) string {
+	return strings.Join(strings.Fields(s), " ")
+}
 
 // truncate returns s unchanged if it is at most n bytes long, otherwise a
 // prefix of at most n bytes followed by an ellipsis. The cut point backs up

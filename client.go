@@ -278,11 +278,15 @@ func (c *Client) checkResponse(resp *http.Response) error {
 			return &HTTPError{StatusCode: resp.StatusCode, Status: resp.Status, Body: body}
 		}
 
+		// Phrased as a lowercase, unpunctuated fragment so AuthError.Error can
+		// splice it into a single line. It used to be a two-sentence paragraph
+		// separated from the message by a blank line, which put newlines in an
+		// error string.
 		hint := ""
 		if !strings.HasPrefix(c.Token, "nbt_") {
-			hint = "Hint: your token does not start with 'nbt_'. If you created a v2 token " +
-				"(default in NetBox 4.5+), you must use the full token value in the format: " +
-				"nbt_<key>.<plaintext>. See: https://github.com/netboxlabs/netbox-turbobulk-public#authentication"
+			hint = `token does not start with "nbt_"; v2 tokens (the default in NetBox 4.5+) ` +
+				"must be sent in full as nbt_<key>.<plaintext>, see " +
+				"https://github.com/netboxlabs/netbox-turbobulk-public#authentication"
 		}
 		return &AuthError{StatusCode: resp.StatusCode, Detail: detail, Hint: hint}
 	}

@@ -41,7 +41,7 @@ func TestAllErrorsUnwrapToSentinel(t *testing.T) {
 
 // TestAllErrorMessagesArePackagePrefixed pins the invariant that every error
 // this package produces names the package in its message. Without it a bare
-// server string like "Unknown error" reaches a log line with nothing to say
+// server string like "unknown error" reaches a log line with nothing to say
 // where it came from. AuthError builds its prefix in Error(); the other four
 // carry it in the message they are constructed with, so this test asserts the
 // observable result rather than either mechanism.
@@ -52,7 +52,7 @@ func TestAllErrorMessagesArePackagePrefixed(t *testing.T) {
 	}{
 		{"auth", &AuthError{StatusCode: 403, Detail: "nope", Hint: "use a v2 token"}},
 		{"authNoDetail", &AuthError{StatusCode: 401}},
-		{"jobFailed", &JobFailedError{Msg: "turbobulk: job failed: Unknown error"}},
+		{"jobFailed", &JobFailedError{Msg: "turbobulk: job failed: unknown error"}},
 		{"validation", &ValidationError{Msg: "turbobulk: data file not found: /x"}},
 		{"connection", &ConnectionError{Op: "load", Err: errors.New("dial")}},
 		{"http", &HTTPError{StatusCode: 500, Status: "500 Internal Server Error"}},
@@ -186,6 +186,131 @@ func TestValidationErrorUnwrapsEncodingFailures(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "turbobulk: decoding response") {
 		t.Errorf("error = %q, want it to say what failed", err)
+	}
+}
+
+// TestErrorStringsAreSingleLine pins the rule mechanically, with adversarial
+// content in every field this package interpolates from somewhere else.
+//
+// "Error strings should not be capitalized (unless beginning with proper nouns
+// or acronyms) or end with punctuation, since they are usually printed following
+// other context" — https://go.dev/wiki/CodeReviewComments#error-strings. A
+// newline is the same problem in a worse form: it splits one error across two
+// log lines, so the second half arrives with no context at all.
+//
+// The server is the source of most of this text and is under no obligation to
+// keep it on one line — a Django traceback, pretty-printed JSON, an HTML error
+// page. Only the newline and trailing-punctuation halves are checked here;
+// capitalization is not, because the rule's proper-noun exception legitimately
+// applies to several of this package's messages ("NetBox URL required", "API
+// token required", "HTTP 500", "ContentType not found") and a heuristic would
+// just encode an allowlist restating the code. Those are asserted individually
+// below.
+func TestErrorStringsAreSingleLine(t *testing.T) {
+	multiline := "boom\n\nTraceback (most recent call last):\n  File \"x.py\"\r\n    raise"
+
+	cases := []struct {
+		name string
+		err  error
+	}{
+		{"auth detail", &AuthError{StatusCode: 403, Detail: multiline}},
+		{"auth hint", &AuthError{StatusCode: 403, Detail: "nope", Hint: "line one\nline two"}},
+		{"auth both multiline", &AuthError{StatusCode: 401, Detail: multiline, Hint: multiline}},
+		{"http body", &HTTPError{StatusCode: 500, Status: "500 Internal Server Error", Body: []byte(multiline)}},
+		{"http html body", &HTTPError{
+			StatusCode: 502,
+			Status:     "502 Bad Gateway",
+			Body:       []byte("<html>\n<head><title>502</title></head>\n<body>\n<h1>oops</h1>\n</body>\n</html>"),
+		}},
+		{"job failed", &JobFailedError{Msg: "turbobulk: job failed: " + collapseSpace(multiline)}},
+		{"validation wrapping a multiline cause", &ValidationError{
+			Msg: "turbobulk: decoding response",
+			Err: errors.New(multiline),
+		}},
+		{"connection wrapping a multiline cause", &ConnectionError{
+			Op:  "polling job j1",
+			Err: errors.New(multiline),
+		}},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := tc.err.Error()
+			if strings.ContainsAny(got, "\n\r") {
+				t.Errorf("Error() contains a line break: %q", got)
+			}
+			if strings.HasSuffix(got, ".") || strings.HasSuffix(got, "!") || strings.HasSuffix(got, ":") {
+				t.Errorf("Error() ends with punctuation: %q", got)
+			}
+		})
+	}
+}
+
+// TestErrorStringsAreNotCapitalized covers the messages this package authors
+// itself, which the rule's proper-noun exception does not excuse.
+func TestErrorStringsAreNotCapitalized(t *testing.T) {
+	t.Run("auth", func(t *testing.T) {
+		got := (&AuthError{StatusCode: 401}).Error()
+		if want := "turbobulk: 401 authentication failed"; got != want {
+			t.Errorf("Error() = %q, want %q", got, want)
+		}
+	})
+
+	t.Run("auth with detail and hint stays one line", func(t *testing.T) {
+		got := (&AuthError{
+			StatusCode: 403,
+			Detail:     "Invalid token",
+			Hint:       `token does not start with "nbt_"`,
+		}).Error()
+		want := `turbobulk: 403 authentication failed: Invalid token (hint: token does not start with "nbt_")`
+		if got != want {
+			t.Errorf("Error() = %q, want %q", got, want)
+		}
+	})
+
+	t.Run("job failure fallback", func(t *testing.T) {
+		jf := waitForJobFailure(t, `{"job_id":"j1","status":"errored"}`)
+		if want := "turbobulk: job failed: unknown error"; jf.Error() != want {
+			t.Errorf("Error() = %q, want %q", jf.Error(), want)
+		}
+	})
+}
+
+func TestCollapseSpace(t *testing.T) {
+	cases := []struct{ in, want string }{
+		{"", ""},
+		{"already one line", "already one line"},
+		{"two\nlines", "two lines"},
+		{"crlf\r\nhere", "crlf here"},
+		{"blank\n\n\nlines", "blank lines"},
+		{"  leading and trailing  ", "leading and trailing"},
+		{"tabs\t\tand   spaces", "tabs and spaces"},
+		{"\n\n", ""},
+		// Non-ASCII whitespace counts too: strings.Fields splits on
+		// unicode.IsSpace, so a NEL or ideographic space collapses as well.
+		{"nelsep", "nel sep"},
+		// Multi-byte content must survive intact.
+		{"héllo\nwörld", "héllo wörld"},
+	}
+	for _, tc := range cases {
+		if got := collapseSpace(tc.in); got != tc.want {
+			t.Errorf("collapseSpace(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
+}
+
+// TestHTTPErrorBodyStaysVerbatimOnTheField pins that collapsing is a
+// presentation concern only: the raw bytes remain available for a caller that
+// wants to parse or print them in full.
+func TestHTTPErrorBodyStaysVerbatimOnTheField(t *testing.T) {
+	raw := "{\n  \"detail\": \"nope\"\n}"
+	err := &HTTPError{StatusCode: 400, Status: "400 Bad Request", Body: []byte(raw)}
+
+	if string(err.Body) != raw {
+		t.Errorf("Body = %q, want the bytes unchanged", err.Body)
+	}
+	if strings.ContainsAny(err.Error(), "\n\r") {
+		t.Errorf("Error() = %q, want one line", err.Error())
 	}
 }
 

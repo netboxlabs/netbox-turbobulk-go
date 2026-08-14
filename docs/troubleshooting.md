@@ -8,14 +8,16 @@ This guide covers common issues, error messages, and solutions when using TurboB
 
 | Error | Cause | Resolution |
 |-------|-------|------------|
-| `turbobulk: 401 Authentication failed` | Invalid or expired token | Verify `NETBOX_TOKEN` is correct and not expired |
-| `turbobulk: 403 Authentication failed` | Token lacks required permission | Request the needed permission from your administrator |
+| `turbobulk: 401 authentication failed` | Invalid or expired token | Verify `NETBOX_TOKEN` is correct and not expired |
+| `turbobulk: 403 authentication failed` | Token lacks required permission | Request the needed permission from your administrator |
 
-These surface as `*turbobulk.AuthError`. When the configured token does not start with `nbt_`, its message includes this hint verbatim (from `errors.go`):
+These surface as `*turbobulk.AuthError`. When the configured token does not start with `nbt_`, a hint is appended in parentheses:
 
 ```
-Hint: your token does not start with 'nbt_'. If you created a v2 token (default in NetBox 4.5+), you must use the full token value in the format: nbt_<key>.<plaintext>. See: https://github.com/netboxlabs/netbox-turbobulk-public#authentication
+turbobulk: 403 authentication failed: Invalid token. (hint: token does not start with "nbt_"; v2 tokens (the default in NetBox 4.5+) must be sent in full as nbt_<key>.<plaintext>, see https://github.com/netboxlabs/netbox-turbobulk-public#authentication)
 ```
+
+The message is always a single line, so it does not split the log line it lands in. The hint is also available on its own as `AuthError.Hint` if you would rather render it separately.
 
 ```go
 res, err := c.Load(ctx, "dcim.site", "sites.jsonl.gz")
@@ -23,9 +25,13 @@ if err != nil {
 	var authErr *turbobulk.AuthError
 	if errors.As(err, &authErr) {
 		fmt.Println(authErr)
-		// turbobulk: 401 Authentication failed: <detail>
-		//
-		// Hint: your token does not start with 'nbt_'. ...
+		// turbobulk: 401 authentication failed: <detail> (hint: ...)
+
+		// Or render the parts yourself:
+		fmt.Println(authErr.StatusCode, authErr.Detail)
+		if authErr.Hint != "" {
+			fmt.Println("hint:", authErr.Hint)
+		}
 	}
 }
 ```

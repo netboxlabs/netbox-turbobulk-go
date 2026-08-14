@@ -115,7 +115,7 @@ func referenceData(ctx context.Context, c *turbobulk.Client) (*refData, error) {
 		return nil, err
 	}
 	if len(sites) == 0 {
-		return nil, &turbobulk.ValidationError{Msg: "No sites found. Create at least one site first."}
+		return nil, &turbobulk.ValidationError{Msg: "turbobulk: no sites found - create at least one site first"}
 	}
 	fmt.Printf("  Found %d sites\n", len(sites))
 
@@ -124,7 +124,7 @@ func referenceData(ctx context.Context, c *turbobulk.Client) (*refData, error) {
 		return nil, err
 	}
 	if len(deviceTypes) == 0 {
-		return nil, &turbobulk.ValidationError{Msg: "No device types found. Create at least one device type first."}
+		return nil, &turbobulk.ValidationError{Msg: "turbobulk: no device types found - create at least one device type first"}
 	}
 	fmt.Printf("  Found %d device types\n", len(deviceTypes))
 
@@ -133,7 +133,7 @@ func referenceData(ctx context.Context, c *turbobulk.Client) (*refData, error) {
 		return nil, err
 	}
 	if len(roles) == 0 {
-		return nil, &turbobulk.ValidationError{Msg: "No device roles found. Create at least one device role first."}
+		return nil, &turbobulk.ValidationError{Msg: "turbobulk: no device roles found - create at least one device role first"}
 	}
 	fmt.Printf("  Found %d device roles\n", len(roles))
 
