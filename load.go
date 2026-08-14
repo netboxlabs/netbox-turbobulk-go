@@ -21,9 +21,12 @@ func (c *Client) Load(ctx context.Context, model, dataPath string, opts ...LoadO
 	}
 	r.form.Set("mode", string(r.mode))
 	r.form.Set("validation_mode", string(r.validationMode))
+	if r.dryRun {
+		r.form.Set("dry_run", "true")
+	}
 
 	verb := string(r.mode)
-	if r.form.Get("dry_run") == "true" {
+	if r.dryRun {
 		verb = "dry-run " + verb
 	}
 	r.operationLabel = verb + " " + model
@@ -49,8 +52,12 @@ func (c *Client) Delete(ctx context.Context, model, dataPath string, opts ...Del
 		o.applyDelete(r)
 	}
 
+	if r.dryRun {
+		r.form.Set("dry_run", "true")
+	}
+
 	verb := "delete"
-	if r.form.Get("dry_run") == "true" {
+	if r.dryRun {
 		verb = "dry-run delete"
 	}
 	r.operationLabel = verb + " " + model

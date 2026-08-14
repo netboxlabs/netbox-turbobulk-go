@@ -32,17 +32,23 @@ const defaultResponseHeaderTimeout = 5 * time.Minute
 // request accumulates everything an option can set. Exactly one instance is
 // built per API call and consumed by the method that owns it.
 type request struct {
-	form      url.Values
-	body      map[string]any
-	postHooks map[string]bool
+	// form carries the multipart fields of a Load or Delete. It stays a
+	// url.Values rather than becoming a struct like exportBody: the wire format
+	// is form-encoded, so a struct would have to be unpacked field by field
+	// into exactly this type anyway.
+	form url.Values
+	// exportBody is the JSON payload of an Export, filled in by the export
+	// options and sent as-is.
+	exportBody exportBody
+	postHooks  map[string]bool
 
-	// mode, validationMode, and format are held as typed fields rather than
-	// written straight into form or body, so validate can check them before
-	// anything is sent and the owning method can read one back without a type
-	// assertion. The owning method copies them onto the wire after validation.
+	// mode, validationMode, and dryRun are held as typed fields rather than
+	// written straight into form, so validate can check them before anything is
+	// sent and the owning method can read one back without parsing a string out
+	// of the form it just wrote. The owning method encodes them after validation.
 	mode           Mode
 	validationMode ValidationMode
-	format         Format
+	dryRun         bool
 
 	pollInterval     time.Duration
 	pollTimeout      time.Duration
@@ -59,7 +65,6 @@ type request struct {
 func newRequest() *request {
 	return &request{
 		form:             url.Values{},
-		body:             map[string]any{},
 		pollInterval:     defaultPollInterval,
 		pollTimeout:      defaultPollTimeout,
 		pollFailureGrace: defaultPollFailureGrace,
@@ -100,8 +105,8 @@ func (r *request) validate() error {
 			return err
 		}
 	}
-	if r.format != "" {
-		if err := validateEnum("WithFormat", r.format, formats); err != nil {
+	if r.exportBody.Format != "" {
+		if err := validateEnum("WithFormat", r.exportBody.Format, formats); err != nil {
 			return err
 		}
 	}
@@ -348,7 +353,7 @@ func WithDispatchEvents(v bool) WriteOption {
 
 // WithDryRun validates the operation without committing any changes.
 func WithDryRun() WriteOption {
-	return writeOpt(func(r *request) { r.form.Set("dry_run", "true") })
+	return writeOpt(func(r *request) { r.dryRun = true })
 }
 
 // ---- Load + Delete + Export options ----
@@ -357,7 +362,7 @@ func WithDryRun() WriteOption {
 func WithBranch(name string) JobOption {
 	return jobOpt(func(r *request) {
 		r.form.Set("branch", name)
-		r.body["branch"] = name
+		r.exportBody.Branch = name
 	})
 }
 
@@ -371,27 +376,27 @@ func WithNoWait() JobOption {
 
 // WithFilters restricts the export to rows matching Django-style filters.
 func WithFilters(f map[string]any) ExportOption {
-	return exportOpt(func(r *request) { r.body["filters"] = f })
+	return exportOpt(func(r *request) { r.exportBody.Filters = f })
 }
 
 // WithFields limits the export to the named fields.
 func WithFields(fields ...string) ExportOption {
-	return exportOpt(func(r *request) { r.body["fields"] = fields })
+	return exportOpt(func(r *request) { r.exportBody.Fields = fields })
 }
 
 // WithIncludeCustomFields controls inclusion of the custom_field_data column.
 func WithIncludeCustomFields(v bool) ExportOption {
-	return exportOpt(func(r *request) { r.body["include_custom_fields"] = v })
+	return exportOpt(func(r *request) { r.exportBody.IncludeCustomFields = v })
 }
 
 // WithIncludeTags controls inclusion of the tags column.
 func WithIncludeTags(v bool) ExportOption {
-	return exportOpt(func(r *request) { r.body["include_tags"] = v })
+	return exportOpt(func(r *request) { r.exportBody.IncludeTags = v })
 }
 
 // WithFormat sets the export format. The default is FormatJSONL.
 func WithFormat(f Format) ExportOption {
-	return exportOpt(func(r *request) { r.format = f })
+	return exportOpt(func(r *request) { r.exportBody.Format = f })
 }
 
 // WithOutputPath sets where the downloaded export file is written. This is
@@ -403,18 +408,18 @@ func WithOutputPath(p string) ExportOption {
 
 // WithForceRefresh bypasses the export cache and generates a fresh export.
 func WithForceRefresh() ExportOption {
-	return exportOpt(func(r *request) { r.body["force_refresh"] = true })
+	return exportOpt(func(r *request) { r.exportBody.ForceRefresh = true })
 }
 
 // WithCheckCacheOnly reports cache status without creating a job on a miss.
 func WithCheckCacheOnly() ExportOption {
-	return exportOpt(func(r *request) { r.body["check_cache_only"] = true })
+	return exportOpt(func(r *request) { r.exportBody.CheckCacheOnly = true })
 }
 
 // WithClientCacheKey supplies the caller's cached version key, letting the
 // server answer 304 Not Modified when the cached copy is current.
 func WithClientCacheKey(k string) ExportOption {
-	return exportOpt(func(r *request) { r.body["client_cache_key"] = k })
+	return exportOpt(func(r *request) { r.exportBody.ClientCacheKey = k })
 }
 
 // ---- Polling options (Load + Delete + Export + WaitForJob) ----

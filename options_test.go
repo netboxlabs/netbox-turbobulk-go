@@ -1,13 +1,16 @@
 package turbobulk
 
 import (
+	"encoding/json"
 	"net/url"
+	"reflect"
+	"strings"
 	"testing"
 	"time"
 )
 
 func newTestRequest() *request {
-	return &request{form: url.Values{}, body: map[string]any{}, wait: true}
+	return &request{form: url.Values{}, wait: true}
 }
 
 // The named option unions must stay in sync with the adapters that implement
@@ -111,8 +114,8 @@ func TestNamedUnionsAreUsableAsTheirMembers(t *testing.T) {
 		opt.applyDelete(del)
 
 		for name, r := range map[string]*request{"load": load, "delete": del} {
-			if got := r.form.Get("dry_run"); got != "true" {
-				t.Errorf("%s: dry_run = %q, want \"true\"", name, got)
+			if !r.dryRun {
+				t.Errorf("%s: dryRun = false, want true", name)
 			}
 		}
 	})
@@ -131,8 +134,8 @@ func TestNamedUnionsAreUsableAsTheirMembers(t *testing.T) {
 		if got := del.form.Get("branch"); got != "feature-x" {
 			t.Errorf("delete: branch = %q", got)
 		}
-		if got := exp.body["branch"]; got != "feature-x" {
-			t.Errorf("export: body[branch] = %v", got)
+		if got := exp.exportBody.Branch; got != "feature-x" {
+			t.Errorf("export: exportBody.Branch = %q", got)
 		}
 	})
 
@@ -199,7 +202,9 @@ func TestLoadOptionsSetFormFields(t *testing.T) {
 		{"createChangelogsFalse", WithCreateChangelogs(false), "create_changelogs", []string{"false"}},
 		{"dispatchEventsFalse", WithDispatchEvents(false), "dispatch_events", []string{"false"}},
 		{"branch", WithBranch("feature-x"), "branch", []string{"feature-x"}},
-		{"dryRun", WithDryRun(), "dry_run", []string{"true"}},
+		// dry_run is not here for the same reason as mode: it is a typed field
+		// encoded by Load and Delete after validation. Its presence and absence
+		// on the wire are covered in load_test.go.
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -267,7 +272,7 @@ func TestPostHooksApplyToLoadAndDelete(t *testing.T) {
 	}
 }
 
-func TestExportOptionsSetJSONBody(t *testing.T) {
+func TestExportOptionsFillTheBody(t *testing.T) {
 	r := newTestRequest()
 	WithFilters(map[string]any{"site_id": 1}).applyExport(r)
 	WithFields("id", "name").applyExport(r)
@@ -278,31 +283,21 @@ func TestExportOptionsSetJSONBody(t *testing.T) {
 	WithClientCacheKey("abc123").applyExport(r)
 	WithBranch("feature-x").applyExport(r)
 
-	if _, ok := r.body["filters"]; !ok {
-		t.Error("body missing filters")
+	// Compared as one value rather than field by field: the struct makes the
+	// whole expected payload writable in one place, and a field added to
+	// exportBody without a corresponding option shows up here as a diff.
+	want := exportBody{
+		Filters:        map[string]any{"site_id": 1},
+		Fields:         []string{"id", "name"},
+		Format:         FormatParquet,
+		IncludeTags:    false,
+		ForceRefresh:   true,
+		CheckCacheOnly: true,
+		ClientCacheKey: "abc123",
+		Branch:         "feature-x",
 	}
-	if f, ok := r.body["fields"].([]string); !ok || len(f) != 2 {
-		t.Errorf("body[fields] = %v, want 2 strings", r.body["fields"])
-	}
-	// format is held as a typed field and copied onto the body by Export after
-	// validation, so it is not in body at apply time.
-	if r.format != FormatParquet {
-		t.Errorf("r.format = %v, want %v", r.format, FormatParquet)
-	}
-	if r.body["include_tags"] != false {
-		t.Errorf("body[include_tags] = %v, want false", r.body["include_tags"])
-	}
-	if r.body["force_refresh"] != true {
-		t.Errorf("body[force_refresh] = %v, want true", r.body["force_refresh"])
-	}
-	if r.body["check_cache_only"] != true {
-		t.Errorf("body[check_cache_only] = %v, want true", r.body["check_cache_only"])
-	}
-	if r.body["client_cache_key"] != "abc123" {
-		t.Errorf("body[client_cache_key] = %v", r.body["client_cache_key"])
-	}
-	if r.body["branch"] != "feature-x" {
-		t.Errorf("body[branch] = %v", r.body["branch"])
+	if !reflect.DeepEqual(r.exportBody, want) {
+		t.Errorf("exportBody =\n\t%+v\nwant\n\t%+v", r.exportBody, want)
 	}
 }
 
@@ -313,8 +308,15 @@ func TestExportOutputPathIsNotSentToServer(t *testing.T) {
 	if r.outputPath != "/tmp/out.jsonl.gz" {
 		t.Errorf("outputPath = %q", r.outputPath)
 	}
-	if _, ok := r.body["output_path"]; ok {
-		t.Error("output_path leaked into the request body; it is client-side only")
+	// exportBody has no output_path field at all, so this is now structural
+	// rather than a matter of nobody having set the key. Asserted on the
+	// marshaled form, which is what actually goes over the wire.
+	encoded, err := json.Marshal(r.exportBody)
+	if err != nil {
+		t.Fatalf("marshal exportBody: %v", err)
+	}
+	if strings.Contains(string(encoded), "output_path") {
+		t.Errorf("output_path leaked into the request body %s; it is client-side only", encoded)
 	}
 }
 

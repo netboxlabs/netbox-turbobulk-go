@@ -9,6 +9,37 @@ import (
 	"strings"
 )
 
+// exportBody is the JSON payload of an export request. The fields and their tags
+// mirror the export parameter table in docs/api-reference.md, in the same order,
+// so the two can be read side by side when the endpoint changes.
+//
+// It replaced a map[string]any that every export option wrote a key into. The map
+// worked, but the payload's shape existed nowhere: answering "what does Export
+// send?" meant reading Export plus nine scattered option functions, and a value
+// put in had to be asserted back out — r.body["check_cache_only"].(bool) — which
+// a key typo would satisfy with a silent zero value.
+//
+// omitempty is right for the optional fields because each has a documented
+// server-side default, so an absent key and a zero value mean the same thing. The
+// include_* flags are the exception and carry no omitempty: their server default
+// is true, so omitting a false would invert them, and it is what lets
+// WithIncludeTags(false) reach the wire as false instead of vanishing.
+type exportBody struct {
+	Model               string         `json:"model"`
+	Filters             map[string]any `json:"filters,omitempty"`
+	Fields              []string       `json:"fields,omitempty"`
+	IncludeCustomFields bool           `json:"include_custom_fields"`
+	IncludeTags         bool           `json:"include_tags"`
+	Format              Format         `json:"format"`
+	ForceRefresh        bool           `json:"force_refresh,omitempty"`
+	CheckCacheOnly      bool           `json:"check_cache_only,omitempty"`
+	ClientCacheKey      string         `json:"client_cache_key,omitempty"`
+
+	// Branch is absent from the export parameter table because it is not
+	// TurboBulk's: the NetBox Branching plugin reads it from the same body.
+	Branch string `json:"branch,omitempty"`
+}
+
 // Export writes NetBox data to a local JSONL or Parquet file.
 //
 // The server caches exports: when nothing has changed since the last identical
@@ -18,10 +49,13 @@ import (
 func (c *Client) Export(ctx context.Context, model string, opts ...ExportOption) (*ExportResult, error) {
 	r := newRequest()
 	r.progress = c.progress
-	r.format = FormatJSONL
-	r.body["model"] = model
-	r.body["include_custom_fields"] = true
-	r.body["include_tags"] = true
+	// The server defaults these three on if absent; they are set explicitly so
+	// that WithIncludeTags(false) and WithIncludeCustomFields(false) can turn
+	// them off rather than being indistinguishable from omitting the option.
+	r.exportBody.Model = model
+	r.exportBody.Format = FormatJSONL
+	r.exportBody.IncludeCustomFields = true
+	r.exportBody.IncludeTags = true
 	for _, o := range opts {
 		o.applyExport(r)
 	}
@@ -29,9 +63,8 @@ func (c *Client) Export(ctx context.Context, model string, opts ...ExportOption)
 	if err := r.validate(); err != nil {
 		return nil, err
 	}
-	r.body["format"] = r.format
 
-	resp, err := c.postJSON(ctx, c.apiPath("export"), r.body)
+	resp, err := c.postJSON(ctx, c.apiPath("export"), r.exportBody)
 	if err != nil {
 		return nil, err
 	}
@@ -63,7 +96,7 @@ func (c *Client) Export(ctx context.Context, model string, opts ...ExportOption)
 	// check_cache_only reports cache status without creating a job or
 	// downloading anything, regardless of what the response otherwise looks
 	// like.
-	if v, _ := r.body["check_cache_only"].(bool); v {
+	if r.exportBody.CheckCacheOnly {
 		return &out, nil
 	}
 
@@ -71,7 +104,7 @@ func (c *Client) Export(ctx context.Context, model string, opts ...ExportOption)
 	// wait for.
 	if resp.StatusCode == http.StatusOK && out.Cached {
 		if out.DownloadURL != "" {
-			path, err := c.downloadExportFile(ctx, out.DownloadURL, r.outputPath, r.format)
+			path, err := c.downloadExportFile(ctx, out.DownloadURL, r.outputPath, r.exportBody.Format)
 			if err != nil {
 				return nil, err
 			}
@@ -93,7 +126,7 @@ func (c *Client) Export(ctx context.Context, model string, opts ...ExportOption)
 	}
 
 	result := &ExportResult{JobResult: *job, StatusCode: resp.StatusCode, Cached: false}
-	path, err := c.downloadExportFile(ctx, c.exportDownloadURL(job), r.outputPath, r.format)
+	path, err := c.downloadExportFile(ctx, c.exportDownloadURL(job), r.outputPath, r.exportBody.Format)
 	if err != nil {
 		return nil, err
 	}

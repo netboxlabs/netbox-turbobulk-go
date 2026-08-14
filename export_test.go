@@ -230,6 +230,78 @@ func TestExportWithNoWaitReturnsSubmitResponseWithoutDownloading(t *testing.T) {
 //
 // A legacy-format token is configured deliberately: that is the case that used to
 // attach the "nbt_" hint, so it is the case that would regress most visibly.
+// TestExportBodyWireForm pins the exact JSON the export endpoint receives.
+//
+// This is the test that makes replacing the map[string]any with a typed struct
+// safe. The map encoded presence naturally — a key was there only if an option
+// set it — whereas a struct needs omitempty, which conflates "unset" with "zero".
+// That is fine for every field whose server default is false or absent, and a trap
+// for include_custom_fields and include_tags, whose server default is true: if
+// those carried omitempty, WithIncludeTags(false) would omit the key and the
+// server would apply its default of true, silently doing the opposite of what was
+// asked. Comparing whole payloads is what catches an omitempty added to the wrong
+// field later.
+func TestExportBodyWireForm(t *testing.T) {
+	cases := []struct {
+		name string
+		opts []ExportOption
+		want string
+	}{
+		{
+			"defaults send only what Export sets",
+			nil,
+			`{"model":"dcim.device","include_custom_fields":true,"include_tags":true,"format":"jsonl"}`,
+		},
+		{
+			// The case omitempty would break.
+			"include flags set to false reach the wire as false",
+			[]ExportOption{WithIncludeCustomFields(false), WithIncludeTags(false)},
+			`{"model":"dcim.device","include_custom_fields":false,"include_tags":false,"format":"jsonl"}`,
+		},
+		{
+			"every option, in field order",
+			[]ExportOption{
+				WithFilters(map[string]any{"site_id": 1}),
+				WithFields("id", "name"),
+				WithIncludeCustomFields(false),
+				WithIncludeTags(false),
+				WithFormat(FormatParquet),
+				WithForceRefresh(),
+				WithCheckCacheOnly(),
+				WithClientCacheKey("ck1"),
+				WithBranch("br1"),
+			},
+			`{"model":"dcim.device","filters":{"site_id":1},"fields":["id","name"],` +
+				`"include_custom_fields":false,"include_tags":false,"format":"parquet",` +
+				`"force_refresh":true,"check_cache_only":true,"client_cache_key":"ck1","branch":"br1"}`,
+		},
+		{
+			// WithOutputPath is client-side only and must not appear.
+			"output path never reaches the server",
+			[]ExportOption{WithOutputPath("/tmp/out.jsonl.gz")},
+			`{"model":"dcim.device","include_custom_fields":true,"include_tags":true,"format":"jsonl"}`,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := testutil.NewServer(t, func(w http.ResponseWriter, r *http.Request) {
+				w.WriteHeader(http.StatusAccepted)
+				w.Write([]byte(`{"job_id":"j1","status":"pending"}`))
+			})
+			c := mustClient(t, srv.URL, "nbt_k.v")
+
+			if _, err := c.Export(context.Background(), "dcim.device",
+				append(tc.opts, WithNoWait())...); err != nil {
+				t.Fatalf("Export: %v", err)
+			}
+			if got := string(srv.Last(t).Body); got != tc.want {
+				t.Errorf("request body =\n\t%s\nwant\n\t%s", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestPresignedFailureIsNotAnAuthError(t *testing.T) {
 	for _, status := range []int{http.StatusForbidden, http.StatusUnauthorized} {
 		t.Run(http.StatusText(status), func(t *testing.T) {

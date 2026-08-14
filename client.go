@@ -237,7 +237,7 @@ func (c *Client) get(ctx context.Context, rawURL string, params url.Values, out 
 // postJSON issues an authenticated POST with a JSON body. It returns the
 // response so callers can inspect the status code, and does not check for
 // errors — export needs to handle 304 before error checking.
-func (c *Client) postJSON(ctx context.Context, rawURL string, body map[string]any) (*http.Response, error) {
+func (c *Client) postJSON(ctx context.Context, rawURL string, body any) (*http.Response, error) {
 	buf, err := json.Marshal(body)
 	if err != nil {
 		return nil, &ValidationError{Msg: "turbobulk: encoding request body", Err: err}
