@@ -323,14 +323,14 @@ if err != nil {
 	log.Fatal(err)
 }
 res, err := c.Load(ctx, "dcim.cable", "cables.jsonl.gz",
-	turbobulk.WithValidationMode("full"), // Important for cables
+	turbobulk.WithValidationMode(turbobulk.ValidationModeFull), // Important for cables
 )
 ```
 
 **No validation for trusted migration data:**
 ```go
 res, err := c.Load(ctx, "dcim.site", "sites.jsonl.gz",
-	turbobulk.WithValidationMode("none"), // Data already validated
+	turbobulk.WithValidationMode(turbobulk.ValidationModeNone), // Data already validated
 )
 ```
 
@@ -357,7 +357,7 @@ curl -X POST -H "Authorization: Bearer $TOKEN" \
 3. **Validate before committing large datasets**
    ```go
    // Test with a small sample first.
-   res, err := c.Load(ctx, "dcim.device", "sample.jsonl.gz", turbobulk.WithValidationMode("full"))
+   res, err := c.Load(ctx, "dcim.device", "sample.jsonl.gz", turbobulk.WithValidationMode(turbobulk.ValidationModeFull))
    ```
 
 4. **Consider the REST API for small batches**
@@ -572,7 +572,7 @@ res, err := c.Load(ctx, "dcim.device", "devices.jsonl.gz",
 4. **Verify job success**
    ```go
    // The client automatically waits for completion.
-   res, err := c.Load(ctx, "dcim.device", "devices.jsonl.gz", turbobulk.WithMode("upsert"))
+   res, err := c.Load(ctx, "dcim.device", "devices.jsonl.gz", turbobulk.WithMode(turbobulk.ModeUpsert))
    if err != nil {
        log.Fatal(err)
    }

@@ -422,7 +422,7 @@ func bulkInsertToBranch(ctx context.Context, c *turbobulk.Client, name string, r
 
 	fmt.Printf("  Inserting %d devices to branch...\n", len(deviceNames))
 	result, err := c.Load(ctx, "dcim.device", path,
-		turbobulk.WithMode("insert"),
+		turbobulk.WithMode(turbobulk.ModeInsert),
 		turbobulk.WithBranch(name),
 	)
 	if err != nil {
@@ -529,7 +529,7 @@ func bulkUpsertInBranch(ctx context.Context, c *turbobulk.Client, branch map[str
 	fmt.Printf("  Upserting %d devices in branch...\n", len(deviceIDs))
 	// Match by ID (PK) - this always has a unique constraint.
 	result, err := c.Load(ctx, "dcim.device", path,
-		turbobulk.WithMode("upsert"),
+		turbobulk.WithMode(turbobulk.ModeUpsert),
 		turbobulk.WithBranch(name),
 	)
 	if err != nil {

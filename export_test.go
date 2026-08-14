@@ -371,7 +371,7 @@ func TestDownloadTempFileSuffixByFormat(t *testing.T) {
 	})
 	c := mustClient(t, srv.URL, "nbt_k.v")
 
-	for format, suffix := range map[string]string{"jsonl": ".jsonl.gz", "parquet": ".parquet"} {
+	for format, suffix := range map[Format]string{FormatJSONL: ".jsonl.gz", FormatParquet: ".parquet"} {
 		got, err := c.downloadExportFile(context.Background(), srv.URL+"/f", "", format)
 		if err != nil {
 			t.Fatalf("downloadExportFile(%s): %v", format, err)

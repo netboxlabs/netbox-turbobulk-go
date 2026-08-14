@@ -17,8 +17,9 @@ func TestLoadOptionsSetFormFields(t *testing.T) {
 		key  string
 		want []string
 	}{
-		{"mode", WithMode("upsert"), "mode", []string{"upsert"}},
-		{"validationMode", WithValidationMode("full"), "validation_mode", []string{"full"}},
+		// mode and validation_mode are not here: they are held as typed fields
+		// and copied onto the form by Load after validation. See
+		// TestEnumOptionsReachTheWire.
 		{"conflictConstraint", WithConflictConstraint("uniq_name"), "conflict_constraint", []string{"uniq_name"}},
 		{"conflictFields", WithConflictFields("name", "site_id"), "conflict_fields", []string{"name", "site_id"}},
 		{"applySaveHooksTrue", WithApplySaveHooks(true), "apply_save_hooks", []string{"true"}},
@@ -111,8 +112,10 @@ func TestExportOptionsSetJSONBody(t *testing.T) {
 	if f, ok := r.body["fields"].([]string); !ok || len(f) != 2 {
 		t.Errorf("body[fields] = %v, want 2 strings", r.body["fields"])
 	}
-	if r.body["format"] != "parquet" {
-		t.Errorf("body[format] = %v, want parquet", r.body["format"])
+	// format is held as a typed field and copied onto the body by Export after
+	// validation, so it is not in body at apply time.
+	if r.format != FormatParquet {
+		t.Errorf("r.format = %v, want %v", r.format, FormatParquet)
 	}
 	if r.body["include_tags"] != false {
 		t.Errorf("body[include_tags] = %v, want false", r.body["include_tags"])

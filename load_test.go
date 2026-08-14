@@ -129,7 +129,7 @@ func TestLoadConflictFieldsAreRepeatedOnTheWire(t *testing.T) {
 	path := writeTempData(t, "d.jsonl", "{}\n")
 
 	_, err := c.Load(context.Background(), "dcim.device", path,
-		WithMode("upsert"),
+		WithMode(ModeUpsert),
 		WithConflictFields("name", "site_id"),
 		WithPollInterval(time.Millisecond),
 	)
@@ -154,7 +154,7 @@ func TestLoadConflictConstraint(t *testing.T) {
 	path := writeTempData(t, "d.jsonl", "{}\n")
 
 	_, err := c.Load(context.Background(), "dcim.device", path,
-		WithMode("upsert"),
+		WithMode(ModeUpsert),
 		WithConflictConstraint("dcim_device_unique_name_site"),
 		WithPollInterval(time.Millisecond),
 	)
@@ -344,7 +344,7 @@ func TestValidateForcesDryRun(t *testing.T) {
 	path := writeTempData(t, "d.jsonl", "{}\n")
 
 	_, err := c.Validate(context.Background(), "dcim.device", path,
-		WithMode("upsert"),
+		WithMode(ModeUpsert),
 		WithConflictFields("name", "site"),
 		WithPollInterval(time.Millisecond),
 	)

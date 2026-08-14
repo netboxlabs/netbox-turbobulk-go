@@ -173,7 +173,7 @@ func createCablesAndTerminations(ctx context.Context, c *turbobulk.Client, pairs
 	// Cable models have cross-field validation (e.g. the two termination
 	// types must be compatible) that the default "auto" validation mode
 	// skips, so this load asks for "full" validation explicitly.
-	loadResult, err := c.Load(ctx, "dcim.cable", cablesPath, turbobulk.WithValidationMode("full"))
+	loadResult, err := c.Load(ctx, "dcim.cable", cablesPath, turbobulk.WithValidationMode(turbobulk.ValidationModeFull))
 	if err != nil {
 		return 0, 0, err
 	}

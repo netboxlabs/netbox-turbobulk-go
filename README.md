@@ -226,10 +226,10 @@ Control the trade-off between speed and validation thoroughness:
 
 ```go
 // Use full validation for complex models like cables
-res, err := c.Load(ctx, "dcim.cable", "cables.jsonl.gz", turbobulk.WithValidationMode("full"))
+res, err := c.Load(ctx, "dcim.cable", "cables.jsonl.gz", turbobulk.WithValidationMode(turbobulk.ValidationModeFull))
 
 // Skip validation for trusted migration data
-res, err := c.Load(ctx, "dcim.site", "sites.jsonl.gz", turbobulk.WithValidationMode("none"))
+res, err := c.Load(ctx, "dcim.site", "sites.jsonl.gz", turbobulk.WithValidationMode(turbobulk.ValidationModeNone))
 ```
 
 ## Foreign Key Columns

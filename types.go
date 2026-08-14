@@ -9,7 +9,7 @@ import (
 type JobResult struct {
 	JobID           string     `json:"job_id"`
 	Name            string     `json:"name"`
-	Status          string     `json:"status"`
+	Status          Status     `json:"status"`
 	User            string     `json:"user"`
 	Error           string     `json:"error"`
 	StatusURL       string     `json:"status_url"`

@@ -18,19 +18,18 @@ import (
 func (c *Client) Export(ctx context.Context, model string, opts ...ExportOption) (*ExportResult, error) {
 	r := newRequest()
 	r.progress = c.progress
+	r.format = FormatJSONL
 	r.body["model"] = model
-	r.body["format"] = "jsonl"
 	r.body["include_custom_fields"] = true
 	r.body["include_tags"] = true
 	for _, o := range opts {
 		o.applyExport(r)
 	}
 	r.operationLabel = "export " + model
-	if err := r.validatePolling(); err != nil {
+	if err := r.validate(); err != nil {
 		return nil, err
 	}
-
-	format, _ := r.body["format"].(string)
+	r.body["format"] = r.format
 
 	resp, err := c.postJSON(ctx, c.apiPath("export"), r.body)
 	if err != nil {
@@ -72,7 +71,7 @@ func (c *Client) Export(ctx context.Context, model string, opts ...ExportOption)
 	// wait for.
 	if resp.StatusCode == http.StatusOK && out.Cached {
 		if out.DownloadURL != "" {
-			path, err := c.downloadExportFile(ctx, out.DownloadURL, r.outputPath, format)
+			path, err := c.downloadExportFile(ctx, out.DownloadURL, r.outputPath, r.format)
 			if err != nil {
 				return nil, err
 			}
@@ -94,7 +93,7 @@ func (c *Client) Export(ctx context.Context, model string, opts ...ExportOption)
 	}
 
 	result := &ExportResult{JobResult: *job, StatusCode: resp.StatusCode, Cached: false}
-	path, err := c.downloadExportFile(ctx, c.exportDownloadURL(job), r.outputPath, format)
+	path, err := c.downloadExportFile(ctx, c.exportDownloadURL(job), r.outputPath, r.format)
 	if err != nil {
 		return nil, err
 	}
@@ -145,7 +144,7 @@ func stringField(raw map[string]json.RawMessage, key string) string {
 // reaches the storage provider as well as the NetBox host; see its doc comment.
 // The body is streamed to disk rather than buffered in memory, since exports
 // can be arbitrarily large.
-func (c *Client) downloadExportFile(ctx context.Context, rawURL, outputPath, format string) (string, error) {
+func (c *Client) downloadExportFile(ctx context.Context, rawURL, outputPath string, format Format) (string, error) {
 	if strings.HasPrefix(rawURL, "/") {
 		rawURL = c.BaseURL + rawURL
 	}
@@ -192,7 +191,7 @@ func (c *Client) downloadExportFile(ctx context.Context, rawURL, outputPath, for
 	dest := outputPath
 	if dest == "" {
 		suffix := ".jsonl.gz"
-		if format == "parquet" {
+		if format == FormatParquet {
 			suffix = ".parquet"
 		}
 		f, err := os.CreateTemp("", "turbobulk-export-*"+suffix)

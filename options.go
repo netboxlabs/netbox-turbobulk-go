@@ -32,9 +32,18 @@ const defaultResponseHeaderTimeout = 5 * time.Minute
 // request accumulates everything an option can set. Exactly one instance is
 // built per API call and consumed by the method that owns it.
 type request struct {
-	form             url.Values
-	body             map[string]any
-	postHooks        map[string]bool
+	form      url.Values
+	body      map[string]any
+	postHooks map[string]bool
+
+	// mode, validationMode, and format are held as typed fields rather than
+	// written straight into form or body, so validate can check them before
+	// anything is sent and the owning method can read one back without a type
+	// assertion. The owning method copies them onto the wire after validation.
+	mode           Mode
+	validationMode ValidationMode
+	format         Format
+
 	pollInterval     time.Duration
 	pollTimeout      time.Duration
 	pollFailureGrace time.Duration
@@ -58,21 +67,43 @@ func newRequest() *request {
 	}
 }
 
-// validatePolling rejects poll settings the polling loop cannot use. A
-// non-positive interval would panic in time.NewTicker, and a non-positive
-// timeout would put the deadline at the start, so the job would never be
-// read. It is a no-op when the call does not wait, since nothing is polled.
-// Callers run it before sending any request, so a bad setting never leaves a
-// submitted job with no one polling it.
-func (r *request) validatePolling() error {
-	if !r.wait {
-		return nil
+// validate rejects settings the call cannot use. Callers run it before
+// sending any request, so a bad setting never leaves a submitted job with no
+// one polling it.
+//
+// The poll settings are checked only when the call waits, since nothing is
+// polled otherwise. A non-positive interval would panic in time.NewTicker, and
+// a non-positive timeout would put the deadline at the start, so the job would
+// never be read.
+//
+// The enum fields are checked only when the owning method populated them, which
+// is how a Load-only value stays out of an Export's validation. A defined type
+// is not a substitute for this check: an untyped string constant converts
+// implicitly, so WithFormat("PARQUET") compiles and only a check on the value
+// catches it.
+func (r *request) validate() error {
+	if r.wait {
+		if r.pollInterval <= 0 {
+			return &ValidationError{Msg: fmt.Sprintf("turbobulk: poll interval must be positive, got %s", r.pollInterval)}
+		}
+		if r.pollTimeout <= 0 {
+			return &ValidationError{Msg: fmt.Sprintf("turbobulk: poll timeout must be positive, got %s", r.pollTimeout)}
+		}
 	}
-	if r.pollInterval <= 0 {
-		return &ValidationError{Msg: fmt.Sprintf("turbobulk: poll interval must be positive, got %s", r.pollInterval)}
+	if r.mode != "" {
+		if err := validateEnum("WithMode", r.mode, modes); err != nil {
+			return err
+		}
 	}
-	if r.pollTimeout <= 0 {
-		return &ValidationError{Msg: fmt.Sprintf("turbobulk: poll timeout must be positive, got %s", r.pollTimeout)}
+	if r.validationMode != "" {
+		if err := validateEnum("WithValidationMode", r.validationMode, validationModes); err != nil {
+			return err
+		}
+	}
+	if r.format != "" {
+		if err := validateEnum("WithFormat", r.format, formats); err != nil {
+			return err
+		}
 	}
 	return nil
 }
@@ -197,9 +228,9 @@ func WithInsecureSkipVerify() ClientOption {
 
 // ---- Load-only options ----
 
-// WithMode sets the load mode: "insert" (default) or "upsert".
-func WithMode(mode string) LoadOption {
-	return loadOpt(func(r *request) { r.form.Set("mode", mode) })
+// WithMode sets the load mode. The default is ModeInsert.
+func WithMode(mode Mode) LoadOption {
+	return loadOpt(func(r *request) { r.mode = mode })
 }
 
 // WithConflictFields sets the fields used for upsert conflict detection. Each
@@ -218,10 +249,10 @@ func WithConflictConstraint(name string) LoadOption {
 	return loadOpt(func(r *request) { r.form.Set("conflict_constraint", name) })
 }
 
-// WithValidationMode sets validation behavior: "none", "auto" (default), or
-// "full".
-func WithValidationMode(mode string) LoadOption {
-	return loadOpt(func(r *request) { r.form.Set("validation_mode", mode) })
+// WithValidationMode sets validation behavior. The default is
+// ValidationModeAuto.
+func WithValidationMode(mode ValidationMode) LoadOption {
+	return loadOpt(func(r *request) { r.validationMode = mode })
 }
 
 // WithPostHooks enables or disables individual post-operation hooks. The
@@ -330,9 +361,9 @@ func WithIncludeTags(v bool) ExportOption {
 	return exportOpt(func(r *request) { r.body["include_tags"] = v })
 }
 
-// WithFormat sets the export format: "jsonl" (default) or "parquet".
-func WithFormat(f string) ExportOption {
-	return exportOpt(func(r *request) { r.body["format"] = f })
+// WithFormat sets the export format. The default is FormatJSONL.
+func WithFormat(f Format) ExportOption {
+	return exportOpt(func(r *request) { r.format = f })
 }
 
 // WithOutputPath sets where the downloaded export file is written. This is

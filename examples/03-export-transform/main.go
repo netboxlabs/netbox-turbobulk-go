@@ -149,7 +149,7 @@ func run(ctx context.Context, c *turbobulk.Client, filterPrefix string) error {
 	// matching by ID.
 	fmt.Println("Submitting upsert job...")
 	loadResult, err := c.Load(ctx, "dcim.site", reimportPath,
-		turbobulk.WithMode("upsert"),
+		turbobulk.WithMode(turbobulk.ModeUpsert),
 		turbobulk.WithConflictFields("id"), // Match on primary key.
 	)
 	if err != nil {

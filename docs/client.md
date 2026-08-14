@@ -127,9 +127,9 @@ Submits a bulk insert or upsert job for the data file at `dataPath`, which may b
 
 ```go
 res, err := c.Load(ctx, "dcim.device", "devices.jsonl.gz",
-	turbobulk.WithMode("upsert"),
+	turbobulk.WithMode(turbobulk.ModeUpsert),
 	turbobulk.WithConflictFields("name", "site_id"),
-	turbobulk.WithValidationMode("full"),
+	turbobulk.WithValidationMode(turbobulk.ValidationModeFull),
 )
 if err != nil {
 	log.Fatal(err)
@@ -311,7 +311,7 @@ fmt.Println("ContentType ID:", ctID)
 
 ## Option Catalog
 
-Options are Go interfaces with a single unexported method, so each option is only valid on the call types that implement it. Passing an option to the wrong call — `turbobulk.WithMode("upsert")` to `Delete`, say — is a **compile error**, not a runtime one; the compiler reports that the value does not implement `DeleteOption`.
+Options are Go interfaces with a single unexported method, so each option is only valid on the call types that implement it. Passing an option to the wrong call — `turbobulk.WithMode(turbobulk.ModeUpsert)` to `Delete`, say — is a **compile error**, not a runtime one; the compiler reports that the value does not implement `DeleteOption`.
 
 | Option | Load | Delete | Export | Template | Wait | Client |
 |---|---|---|---|---|---|---|
@@ -352,6 +352,59 @@ If a table cell looks wrong for something you're trying to do, that "—" is the
 
 ## Types
 
+### Enumerated values
+
+Parameters with a fixed set of legal values are defined types with typed constants, so the options are discoverable from the type rather than from prose.
+
+```go
+type Mode string
+const (
+	ModeInsert Mode = "insert" // default
+	ModeUpsert Mode = "upsert"
+)
+
+type ValidationMode string
+const (
+	ValidationModeNone ValidationMode = "none"
+	ValidationModeAuto ValidationMode = "auto" // default
+	ValidationModeFull ValidationMode = "full"
+)
+
+type Format string
+const (
+	FormatJSONL   Format = "jsonl" // default
+	FormatParquet Format = "parquet"
+)
+```
+
+Note that a defined type does not catch a mistyped literal: Go converts an untyped string constant implicitly, so `WithFormat("PARQUET")` compiles. The value is therefore validated before the request is sent, and an unknown one returns a `*ValidationError` naming the option and listing the legal values:
+
+```
+turbobulk: WithFormat: unknown value "PARQUET", want one of "jsonl", "parquet"
+```
+
+Prefer the constants anyway — they are what makes the set discoverable, and they keep a value from being carried into the wrong parameter.
+
+### Status
+
+The state of a job, in `JobResult.Status` and `Progress.Status`.
+
+```go
+type Status string
+const (
+	StatusPending   Status = "pending"
+	StatusRunning   Status = "running"
+	StatusCompleted Status = "completed"
+	StatusErrored   Status = "errored"
+	StatusFailed    Status = "failed"
+)
+
+func (s Status) IsTerminal() bool // completed, errored, or failed
+func (s Status) IsFailure() bool  // errored or failed
+```
+
+`Status` is received rather than sent, so the server owns the set: a status a later server version introduces decodes unchanged instead of being rejected. Use `IsTerminal` and `IsFailure` rather than enumerating the constants, so an unfamiliar status is treated as still running instead of matching a failure branch.
+
 ### JobResult
 
 The status and outcome of a bulk operation job, returned by `Load`, `Validate`, `Delete`, `JobStatus`, and `WaitForJob`.
@@ -360,7 +413,7 @@ The status and outcome of a bulk operation job, returned by `Load`, `Validate`, 
 type JobResult struct {
 	JobID           string
 	Name            string
-	Status          string
+	Status          Status
 	User            string
 	Error           string
 	StatusURL       string
@@ -515,7 +568,7 @@ if err != nil {
 type Progress struct {
 	Operation string // e.g. "insert dcim.site"
 	JobID     string
-	Status    string // "pending", "running", "completed", ...
+	Status    Status
 	Elapsed   time.Duration
 	Result    *JobResult // set only on the terminal event (completed, errored, or failed); nil before
 }

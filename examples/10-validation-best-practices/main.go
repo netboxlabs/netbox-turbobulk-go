@@ -110,7 +110,7 @@ func exampleDryRunValidation(ctx context.Context, c *turbobulk.Client, prefix st
 	}
 
 	data := result.Data
-	validationPassed := result.Status == "completed" && data != nil && data.Valid && len(data.Errors) == 0
+	validationPassed := result.Status == turbobulk.StatusCompleted && data != nil && data.Valid && len(data.Errors) == 0
 
 	if validationPassed {
 		// The dry-run response reports the validated row count as "rows"
@@ -189,7 +189,7 @@ func exampleValidationModes(ctx context.Context, c *turbobulk.Client, prefix str
 	}
 
 	fmt.Println("\n  Loading site with validation_mode='auto'...")
-	result, err := c.Load(ctx, "dcim.site", path, turbobulk.WithValidationMode("auto"), turbobulk.WithProgress(nil))
+	result, err := c.Load(ctx, "dcim.site", path, turbobulk.WithValidationMode(turbobulk.ValidationModeAuto), turbobulk.WithProgress(nil))
 	if err != nil {
 		return err
 	}
@@ -380,7 +380,7 @@ func exampleComplexModels() {
 
     // For cables, use full validation to catch profile issues
     result, err = c.Load(ctx, "dcim.cable", "cables.parquet",
-        turbobulk.WithValidationMode("full"), // Complete Django validation
+        turbobulk.WithValidationMode(turbobulk.ValidationModeFull), // Complete Django validation
         turbobulk.WithPostHooks(map[string]bool{"rebuild_cable_paths": true}),
     )
     `)
@@ -408,7 +408,7 @@ func exampleMigrationWorkflow() {
         turbobulk.WithToken("..."),
     )
     loadResult, err := destClient.Load(ctx, "dcim.site", result.Path,
-        turbobulk.WithValidationMode("none"),  // Skip validation for speed
+        turbobulk.WithValidationMode(turbobulk.ValidationModeNone),  // Skip validation for speed
         turbobulk.WithCreateChangelogs(false), // Optional: skip audit for migration
     )
     `)

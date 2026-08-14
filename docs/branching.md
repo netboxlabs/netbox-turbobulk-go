@@ -54,7 +54,7 @@ Or with the Go client:
 
 ```go
 res, err := c.Load(ctx, "dcim.device", "devices.parquet",
-	turbobulk.WithMode("insert"),
+	turbobulk.WithMode(turbobulk.ModeInsert),
 	turbobulk.WithBranch("datacenter-migration"),
 )
 ```

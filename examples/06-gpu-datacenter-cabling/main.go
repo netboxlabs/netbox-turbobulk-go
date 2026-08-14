@@ -178,7 +178,7 @@ func cmdSetup(ctx context.Context, c *turbobulk.Client, cfg topology.Config) err
 	if err := parquetutil.Create(siteData, sitePath); err != nil {
 		return err
 	}
-	if _, err := c.Load(ctx, "dcim.site", sitePath, turbobulk.WithMode("insert"), turbobulk.WithProgress(nil)); err != nil {
+	if _, err := c.Load(ctx, "dcim.site", sitePath, turbobulk.WithMode(turbobulk.ModeInsert), turbobulk.WithProgress(nil)); err != nil {
 		if !isUniqueViolation(err) {
 			return err
 		}
@@ -197,7 +197,7 @@ func cmdSetup(ctx context.Context, c *turbobulk.Client, cfg topology.Config) err
 	if err := parquetutil.Create(mfgData, mfgPath); err != nil {
 		return err
 	}
-	if _, err := c.Load(ctx, "dcim.manufacturer", mfgPath, turbobulk.WithMode("insert"), turbobulk.WithProgress(nil)); err != nil {
+	if _, err := c.Load(ctx, "dcim.manufacturer", mfgPath, turbobulk.WithMode(turbobulk.ModeInsert), turbobulk.WithProgress(nil)); err != nil {
 		if !isUniqueViolation(err) {
 			return err
 		}
@@ -243,7 +243,7 @@ func cmdSetup(ctx context.Context, c *turbobulk.Client, cfg topology.Config) err
 	if err := parquetutil.Create(dtData, dtPath); err != nil {
 		return err
 	}
-	if _, err := c.Load(ctx, "dcim.devicetype", dtPath, turbobulk.WithMode("insert"), turbobulk.WithProgress(nil)); err != nil {
+	if _, err := c.Load(ctx, "dcim.devicetype", dtPath, turbobulk.WithMode(turbobulk.ModeInsert), turbobulk.WithProgress(nil)); err != nil {
 		if !isUniqueViolation(err) {
 			return err
 		}
@@ -269,7 +269,7 @@ func cmdSetup(ctx context.Context, c *turbobulk.Client, cfg topology.Config) err
 	if err := parquetutil.Create(roleData, rolePath); err != nil {
 		return err
 	}
-	if _, err := c.Load(ctx, "dcim.devicerole", rolePath, turbobulk.WithMode("insert"), turbobulk.WithProgress(nil)); err != nil {
+	if _, err := c.Load(ctx, "dcim.devicerole", rolePath, turbobulk.WithMode(turbobulk.ModeInsert), turbobulk.WithProgress(nil)); err != nil {
 		if !isUniqueViolation(err) {
 			return err
 		}
@@ -327,7 +327,7 @@ func cmdDevices(ctx context.Context, c *turbobulk.Client, cfg topology.Config) e
 
 	fmt.Println("Loading devices...")
 	start := time.Now()
-	result, err := c.Load(ctx, "dcim.device", devicePath, turbobulk.WithMode("insert"))
+	result, err := c.Load(ctx, "dcim.device", devicePath, turbobulk.WithMode(turbobulk.ModeInsert))
 	if err != nil {
 		return err
 	}
@@ -357,7 +357,7 @@ func cmdDevices(ctx context.Context, c *turbobulk.Client, cfg topology.Config) e
 
 	fmt.Println("Loading interfaces...")
 	start = time.Now()
-	result, err = c.Load(ctx, "dcim.interface", interfacePath, turbobulk.WithMode("insert"))
+	result, err = c.Load(ctx, "dcim.interface", interfacePath, turbobulk.WithMode(turbobulk.ModeInsert))
 	if err != nil {
 		return err
 	}
@@ -417,7 +417,7 @@ func cmdPush(ctx context.Context, c *turbobulk.Client, cfg topology.Config) erro
 	}
 
 	start := time.Now()
-	result, err := c.Load(ctx, "dcim.cable", cablesPath, turbobulk.WithMode("insert"))
+	result, err := c.Load(ctx, "dcim.cable", cablesPath, turbobulk.WithMode(turbobulk.ModeInsert))
 	if err != nil {
 		return err
 	}
@@ -439,7 +439,7 @@ func cmdPush(ctx context.Context, c *turbobulk.Client, cfg topology.Config) erro
 		turbobulk.WithFilters(map[string]any{"label__startswith": cfg.Prefix}),
 		turbobulk.WithFields("id", "label"),
 		turbobulk.WithOutputPath(runner.TempPath("gpu_dc_cables_export.parquet")),
-		turbobulk.WithFormat("parquet"),
+		turbobulk.WithFormat(turbobulk.FormatParquet),
 		turbobulk.WithForceRefresh(),
 		turbobulk.WithProgress(nil), // verbose=False in the Python original.
 	)
@@ -474,7 +474,7 @@ func cmdPush(ctx context.Context, c *turbobulk.Client, cfg topology.Config) erro
 	}
 
 	start = time.Now()
-	result, err = c.Load(ctx, "dcim.cabletermination", termsPath, turbobulk.WithMode("insert"))
+	result, err = c.Load(ctx, "dcim.cabletermination", termsPath, turbobulk.WithMode(turbobulk.ModeInsert))
 	if err != nil {
 		return err
 	}
@@ -704,7 +704,7 @@ func exportIDs(ctx context.Context, c *turbobulk.Client, model string, filters m
 		turbobulk.WithFilters(filters),
 		turbobulk.WithFields("id"),
 		turbobulk.WithOutputPath(outputPath),
-		turbobulk.WithFormat("parquet"),
+		turbobulk.WithFormat(turbobulk.FormatParquet),
 		turbobulk.WithForceRefresh(),
 		turbobulk.WithProgress(nil), // verbose=False in the Python original.
 	)

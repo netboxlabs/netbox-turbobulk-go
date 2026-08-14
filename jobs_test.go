@@ -72,7 +72,7 @@ func TestWaitForJobReportsProgressOnStatusChangeOnly(t *testing.T) {
 	})
 	c := mustClient(t, srv.URL, "nbt_k.v")
 
-	var seen []string
+	var seen []Status
 	_, err := c.WaitForJob(context.Background(), "j1",
 		WithPollInterval(time.Millisecond),
 		WithProgress(func(p Progress) { seen = append(seen, p.Status) }),
@@ -81,7 +81,7 @@ func TestWaitForJobReportsProgressOnStatusChangeOnly(t *testing.T) {
 		t.Fatalf("WaitForJob: %v", err)
 	}
 	// "running" is reported once despite three polls, then "completed".
-	want := []string{"running", "completed"}
+	want := []Status{StatusRunning, StatusCompleted}
 	if len(seen) != len(want) {
 		t.Fatalf("progress statuses = %v, want %v", seen, want)
 	}
@@ -96,8 +96,8 @@ func TestWaitForJobReportsProgressOnStatusChangeOnly(t *testing.T) {
 // terminal event, so a callback can treat a non-nil Result as final. Both
 // successful and failed terminal states carry it.
 func TestWaitForJobProgressResultOnlyOnTerminalEvent(t *testing.T) {
-	for _, terminal := range []string{"completed", "errored", "failed"} {
-		t.Run(terminal, func(t *testing.T) {
+	for _, terminal := range []Status{StatusCompleted, StatusErrored, StatusFailed} {
+		t.Run(string(terminal), func(t *testing.T) {
 			var calls atomic.Int32
 			srv := testutil.NewServer(t, func(w http.ResponseWriter, r *http.Request) {
 				switch calls.Add(1) {

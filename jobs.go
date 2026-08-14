@@ -16,8 +16,8 @@ type Progress struct {
 	Operation string
 	// JobID is the identifier of the job this event reports on.
 	JobID string
-	// Status is the job's current status, e.g. "pending", "running", "done".
-	Status string
+	// Status is the job's current status.
+	Status Status
 	// Elapsed is the time since polling for this job began.
 	Elapsed time.Duration
 	// Result is the full job result, set only on the terminal event: Status
@@ -32,7 +32,7 @@ type Progress struct {
 func LogProgress(w io.Writer) func(Progress) {
 	return func(p Progress) {
 		fmt.Fprintf(w, "[%.1fs] %s: %s\n", p.Elapsed.Seconds(), p.Operation, p.Status)
-		if p.Result == nil || p.Status != "completed" {
+		if p.Result == nil || p.Status != StatusCompleted {
 			return
 		}
 		rows := "N/A"
@@ -75,7 +75,7 @@ func (c *Client) WaitForJob(ctx context.Context, jobID string, opts ...WaitOptio
 	for _, o := range opts {
 		o.applyWait(r)
 	}
-	if err := r.validatePolling(); err != nil {
+	if err := r.validate(); err != nil {
 		return nil, err
 	}
 	return c.waitForJob(ctx, jobID, r)
@@ -92,7 +92,7 @@ func (c *Client) waitForJob(ctx context.Context, jobID string, r *request) (*Job
 
 	start := time.Now()
 	deadline := start.Add(r.pollTimeout)
-	lastStatus := ""
+	var lastStatus Status
 	// firstFailure marks the start of the current run of failed status reads
 	// and is zeroed by every successful one, so the grace window covers
 	// consecutive failures rather than their lifetime total.
@@ -158,17 +158,20 @@ func (c *Client) waitForJob(ctx context.Context, jobID string, r *request) (*Job
 				Status:    result.Status,
 				Elapsed:   elapsed,
 			}
-			if isTerminalStatus(result.Status) {
+			if result.Status.IsTerminal() {
 				ev.Result = result
 			}
 			r.progress(ev)
 			lastStatus = result.Status
 		}
 
-		switch result.Status {
-		case "completed":
+		// Tested with the predicates rather than by enumerating statuses, so a
+		// status a later server version introduces is treated as still running
+		// instead of falling through to a failure branch.
+		switch {
+		case result.Status == StatusCompleted:
 			return result, nil
-		case "errored", "failed":
+		case result.Status.IsFailure():
 			msg := "Unknown error"
 			if result.Data != nil && result.Data.Error != nil && result.Data.Error.Message != "" {
 				msg = result.Data.Error.Message
@@ -181,17 +184,6 @@ func (c *Client) waitForJob(ctx context.Context, jobID string, r *request) (*Job
 		if err := awaitTick(ctx, jobID, ticker); err != nil {
 			return nil, err
 		}
-	}
-}
-
-// isTerminalStatus reports whether a job in status has finished, successfully
-// or not. It must list the same statuses waitForJob returns on.
-func isTerminalStatus(status string) bool {
-	switch status {
-	case "completed", "errored", "failed":
-		return true
-	default:
-		return false
 	}
 }
 

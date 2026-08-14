@@ -12,15 +12,17 @@ import (
 func (c *Client) Load(ctx context.Context, model, dataPath string, opts ...LoadOption) (*JobResult, error) {
 	r := newRequest()
 	r.progress = c.progress
+	r.mode = ModeInsert
+	r.validationMode = ValidationModeAuto
 	r.form.Set("model", model)
-	r.form.Set("mode", "insert")
-	r.form.Set("validation_mode", "auto")
 	r.form.Set("create_changelogs", "true")
 	for _, o := range opts {
 		o.applyLoad(r)
 	}
+	r.form.Set("mode", string(r.mode))
+	r.form.Set("validation_mode", string(r.validationMode))
 
-	verb := r.form.Get("mode")
+	verb := string(r.mode)
 	if r.form.Get("dry_run") == "true" {
 		verb = "dry-run " + verb
 	}
@@ -62,7 +64,7 @@ func (c *Client) Delete(ctx context.Context, model, dataPath string, opts ...Del
 // method. The missing-file check is one level further down, in postMultipart,
 // which opens dataPath before building a request or starting a goroutine.
 func (c *Client) submitFileJob(ctx context.Context, endpoint, dataPath string, r *request) (*JobResult, error) {
-	if err := r.validatePolling(); err != nil {
+	if err := r.validate(); err != nil {
 		return nil, err
 	}
 	// Encoded here rather than in the option so Load and Delete share one path.

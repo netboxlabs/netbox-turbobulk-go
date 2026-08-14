@@ -37,11 +37,11 @@ if err != nil {
 Passing an option to a call it isn't valid for does not fail at runtime — it fails to **compile**:
 
 ```go
-c.Delete(ctx, "dcim.site", "site_ids.jsonl.gz", turbobulk.WithMode("upsert"))
+c.Delete(ctx, "dcim.site", "site_ids.jsonl.gz", turbobulk.WithMode(turbobulk.ModeUpsert))
 ```
 
 ```
-cannot use turbobulk.WithMode("upsert") (value of interface type turbobulk.LoadOption) as turbobulk.DeleteOption value in argument to c.Delete: turbobulk.LoadOption does not implement turbobulk.DeleteOption (missing method applyDelete)
+cannot use turbobulk.WithMode(turbobulk.ModeUpsert) (value of interface type turbobulk.LoadOption) as turbobulk.DeleteOption value in argument to c.Delete: turbobulk.LoadOption does not implement turbobulk.DeleteOption (missing method applyDelete)
 ```
 
 The compiler names the interface method the option's type is missing (`applyDelete`), which is how it enforces that each option is only valid on the call types it was written for.

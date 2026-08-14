@@ -7,8 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Defined types with typed constants for the parameters that have a fixed set of legal values: `Mode` (`ModeInsert`, `ModeUpsert`), `ValidationMode` (`ValidationModeNone`, `ValidationModeAuto`, `ValidationModeFull`), `Format` (`FormatJSONL`, `FormatParquet`), and `Status` (`StatusPending`, `StatusRunning`, `StatusCompleted`, `StatusErrored`, `StatusFailed`). The legal values are now discoverable from the type and on pkg.go.dev instead of only from a doc comment.
+- `Status.IsTerminal` and `Status.IsFailure`, so callers stop comparing status strings. An unrecognized status is deliberately non-terminal: `Status` is received rather than sent, so a value a later server version introduces decodes unchanged and is treated as still running rather than matching a failure branch.
+
 ### Changed
 
+- `WithMode`, `WithValidationMode`, and `WithFormat` take their defined type instead of `string`; `JobResult.Status` and `Progress.Status` are `Status` instead of `string`. Existing call sites that pass or compare a string *literal* keep compiling, because Go converts an untyped string constant implicitly. Code that passes a `string` **variable**, or assigns `JobResult.Status` to one, needs an explicit conversion.
+- An unknown `Mode`, `ValidationMode`, or `Format` is rejected with a `*ValidationError` before the request is sent, naming the option and listing the legal values. A defined type alone does not catch this — `WithFormat("PARQUET")` compiles, since untyped string constants convert implicitly — so previously a misspelled format produced a local filename with the wrong suffix and a confusing server-side error.
 - `ValidationError` gained an `Err` field carrying the underlying cause, and its `Unwrap` now returns `[]error` (`ErrTurboBulk` plus that cause) to match `ConnectionError`. `errors.Is` and `errors.As` are unaffected; only code calling `(*ValidationError).Unwrap()` directly would need to change.
 - The error for an unopenable data file no longer says "data file not found". It reports what was attempted and lets the wrapped `*fs.PathError` supply the path and the reason, so the text is accurate when the file exists but cannot be read.
 
