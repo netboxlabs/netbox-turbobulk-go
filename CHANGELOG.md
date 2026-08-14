@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Caller-supplied identifiers are now escaped before being placed in a request path. A `jobID` or model name containing `/`, `?`, or `#` used to change the request target: `JobStatus(ctx, "../../../api/dcim/sites")` addressed a path outside the plugin's namespace, and `ModelSchema(ctx, "dcim.site?x=1")` injected a query string. Affected `JobStatus`, `ModelSchema`, and the export download URL. `RESTGet`'s `endpoint` is deliberately still used as given — it is a path, not a single segment, so escaping it would turn its separators into `%2F`; its doc comment now says so and points at `params` for caller-supplied values.
 - Errors that originate in another package are now reachable with `errors.Is` and `errors.As` instead of being formatted into a message and dropped. A data file that cannot be opened carries the `*fs.PathError` from `os.Open`, so `errors.Is(err, fs.ErrNotExist)` distinguishes a missing file from an unreadable one — previously both reported "data file not found" and neither matched `fs.ErrNotExist`. The same applies to the JSON encode/decode failures in `postJSON`, `decodeJSON`, and `post_hooks` encoding, whose `*json.SyntaxError` and friends are now reachable.
 
 ## [0.1.13] - 2026-08-05

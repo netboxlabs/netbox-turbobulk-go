@@ -8,7 +8,7 @@ import (
 // Models lists the models TurboBulk can operate on.
 func (c *Client) Models(ctx context.Context) ([]ModelInfo, error) {
 	var out []ModelInfo
-	if err := c.get(ctx, c.apiBase()+"/models/", nil, &out); err != nil {
+	if err := c.get(ctx, c.apiPath("models"), nil, &out); err != nil {
 		return nil, err
 	}
 	return out, nil
@@ -18,7 +18,7 @@ func (c *Client) Models(ctx context.Context) ([]ModelInfo, error) {
 // "app_label.model_name" — for example "dcim.device".
 func (c *Client) ModelSchema(ctx context.Context, model string) (*ModelSchema, error) {
 	var out ModelSchema
-	if err := c.get(ctx, c.apiBase()+"/models/"+model+"/", nil, &out); err != nil {
+	if err := c.get(ctx, c.apiPath("models", model), nil, &out); err != nil {
 		return nil, err
 	}
 	return &out, nil

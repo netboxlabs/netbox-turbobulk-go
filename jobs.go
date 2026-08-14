@@ -56,7 +56,7 @@ func trimFloat(f float64) string {
 // JobStatus returns the current status of a bulk operation job.
 func (c *Client) JobStatus(ctx context.Context, jobID string) (*JobResult, error) {
 	var out JobResult
-	if err := c.get(ctx, c.apiBase()+"/jobs/"+jobID+"/", nil, &out); err != nil {
+	if err := c.get(ctx, c.apiPath("jobs", jobID), nil, &out); err != nil {
 		return nil, err
 	}
 	return &out, nil

@@ -13,10 +13,18 @@ import (
 // Recorded is one request captured by a Server.
 type Recorded struct {
 	Method string
-	Path   string
-	Query  string
-	Header http.Header
-	Body   []byte
+	// Path is the decoded path, from url.URL.Path. Percent-escapes are already
+	// resolved in it, so "%2F" appears as "/" — do not assert on Path to check
+	// that a value was escaped, because a correctly escaped segment and an
+	// unescaped one that changed the request target look identical here. Use
+	// EscapedPath for that.
+	Path string
+	// EscapedPath is the path as it went over the wire, from
+	// url.URL.EscapedPath.
+	EscapedPath string
+	Query       string
+	Header      http.Header
+	Body        []byte
 }
 
 // Server is an httptest.Server that records every request it receives and
@@ -37,11 +45,12 @@ func NewServer(t *testing.T, fn http.HandlerFunc) *Server {
 		body := readAll(r)
 		s.mu.Lock()
 		s.requests = append(s.requests, Recorded{
-			Method: r.Method,
-			Path:   r.URL.Path,
-			Query:  r.URL.RawQuery,
-			Header: r.Header.Clone(),
-			Body:   body,
+			Method:      r.Method,
+			Path:        r.URL.Path,
+			EscapedPath: r.URL.EscapedPath(),
+			Query:       r.URL.RawQuery,
+			Header:      r.Header.Clone(),
+			Body:        body,
 		})
 		s.mu.Unlock()
 		fn(w, r)

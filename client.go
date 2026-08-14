@@ -108,6 +108,31 @@ func (c *Client) apiBase() string {
 	return c.BaseURL + "/api/plugins/turbobulk"
 }
 
+// apiPath builds a TurboBulk plugin API URL from path segments, appending the
+// trailing slash every endpoint expects.
+//
+// Each segment is escaped with url.PathEscape, which "escapes the string so it
+// can be safely placed inside a URL path segment, replacing special characters
+// (including /) with %XX sequences as needed". That is what keeps a
+// caller-supplied model name or job ID as data: without it a value containing
+// "/", "?", or "#" silently rewrites the request target, so a job ID of
+// "../../../api/dcim/sites" would address a different API tree and a model of
+// "dcim.site?x=1" would inject a query string.
+//
+// Literal segments such as "jobs" pass through unchanged, so escaping every
+// segment uniformly costs nothing and leaves no site where the escaping can be
+// forgotten.
+func (c *Client) apiPath(segments ...string) string {
+	var b strings.Builder
+	b.WriteString(c.apiBase())
+	for _, s := range segments {
+		b.WriteByte('/')
+		b.WriteString(url.PathEscape(s))
+	}
+	b.WriteByte('/')
+	return b.String()
+}
+
 // authHeader returns the Authorization header value for the configured token.
 // v2 tokens (prefix "nbt_") use Bearer; legacy tokens use Token.
 func (c *Client) authHeader() string {

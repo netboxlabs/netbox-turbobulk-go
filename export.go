@@ -32,7 +32,7 @@ func (c *Client) Export(ctx context.Context, model string, opts ...ExportOption)
 
 	format, _ := r.body["format"].(string)
 
-	resp, err := c.postJSON(ctx, c.apiBase()+"/export/", r.body)
+	resp, err := c.postJSON(ctx, c.apiPath("export"), r.body)
 	if err != nil {
 		return nil, err
 	}
@@ -118,7 +118,7 @@ func (c *Client) exportDownloadURL(job *JobResult) string {
 	if job.Data != nil && job.Data.FileURL != "" {
 		return job.Data.FileURL
 	}
-	return c.apiBase() + "/jobs/" + job.JobID + "/download/"
+	return c.apiPath("jobs", job.JobID, "download")
 }
 
 // stringField reads a string-valued field out of a raw JSON field map,

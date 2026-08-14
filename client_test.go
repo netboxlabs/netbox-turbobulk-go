@@ -359,6 +359,102 @@ func TestNonAuthErrorIsHTTPError(t *testing.T) {
 	}
 }
 
+func TestAPIPathEscapesSegments(t *testing.T) {
+	c := &Client{BaseURL: "https://nb.example.com"}
+
+	cases := []struct {
+		name     string
+		segments []string
+		want     string
+	}{
+		{"no segments", nil, "https://nb.example.com/api/plugins/turbobulk/"},
+		{"literal", []string{"models"}, "https://nb.example.com/api/plugins/turbobulk/models/"},
+		{"ordinary values pass through unchanged",
+			[]string{"jobs", "abc-123"},
+			"https://nb.example.com/api/plugins/turbobulk/jobs/abc-123/"},
+		{"a dotted model name needs no escaping",
+			[]string{"models", "dcim.device"},
+			"https://nb.example.com/api/plugins/turbobulk/models/dcim.device/"},
+		{"trailing segment after a value",
+			[]string{"jobs", "abc-123", "download"},
+			"https://nb.example.com/api/plugins/turbobulk/jobs/abc-123/download/"},
+
+		// The cases that motivate the escaping. Each of these used to change
+		// the request target.
+		{"path traversal is neutralized",
+			[]string{"jobs", "../../../api/dcim/sites"},
+			"https://nb.example.com/api/plugins/turbobulk/jobs/..%2F..%2F..%2Fapi%2Fdcim%2Fsites/"},
+		{"a query string cannot be injected",
+			[]string{"models", "dcim.site?x=1"},
+			"https://nb.example.com/api/plugins/turbobulk/models/dcim.site%3Fx=1/"},
+		{"a fragment cannot be injected",
+			[]string{"jobs", "abc#frag"},
+			"https://nb.example.com/api/plugins/turbobulk/jobs/abc%23frag/"},
+		{"an embedded slash cannot add a segment",
+			[]string{"models", "dcim/device"},
+			"https://nb.example.com/api/plugins/turbobulk/models/dcim%2Fdevice/"},
+		{"an already-escaped value is not decoded",
+			[]string{"jobs", "..%2f.."},
+			"https://nb.example.com/api/plugins/turbobulk/jobs/..%252f../"},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := c.apiPath(tc.segments...); got != tc.want {
+				t.Errorf("apiPath(%q) = %q, want %q", tc.segments, got, tc.want)
+			}
+		})
+	}
+}
+
+// TestPathSegmentsEscapedOnTheWire is the end-to-end form: the escaping has to
+// survive into the actual request target, not just apiPath's return value.
+//
+// The assertions are on EscapedPath, not Path. Path is decoded, so a correctly
+// escaped "%2F" reappears there as "/" and looks exactly like the unescaped
+// value that used to rewrite the target.
+func TestPathSegmentsEscapedOnTheWire(t *testing.T) {
+	const traversal = "../../../api/dcim/sites"
+
+	t.Run("JobStatus", func(t *testing.T) {
+		srv := testutil.NewServer(t, func(w http.ResponseWriter, r *http.Request) {
+			w.Write([]byte(`{"job_id":"x","status":"completed"}`))
+		})
+		c := mustClient(t, srv.URL, "nbt_k.v")
+
+		if _, err := c.JobStatus(context.Background(), traversal); err != nil {
+			t.Fatalf("JobStatus: %v", err)
+		}
+		got := srv.Last(t)
+		want := "/api/plugins/turbobulk/jobs/..%2F..%2F..%2Fapi%2Fdcim%2Fsites/"
+		if got.EscapedPath != want {
+			t.Errorf("EscapedPath = %q, want %q", got.EscapedPath, want)
+		}
+		if !strings.HasPrefix(got.EscapedPath, "/api/plugins/turbobulk/jobs/") {
+			t.Errorf("request escaped the plugin's job namespace: %q", got.EscapedPath)
+		}
+	})
+
+	t.Run("ModelSchema", func(t *testing.T) {
+		srv := testutil.NewServer(t, func(w http.ResponseWriter, r *http.Request) {
+			w.Write([]byte(`{"app_label":"dcim","model_name":"site"}`))
+		})
+		c := mustClient(t, srv.URL, "nbt_k.v")
+
+		if _, err := c.ModelSchema(context.Background(), "dcim.site?x=1"); err != nil {
+			t.Fatalf("ModelSchema: %v", err)
+		}
+		got := srv.Last(t)
+		want := "/api/plugins/turbobulk/models/dcim.site%3Fx=1/"
+		if got.EscapedPath != want {
+			t.Errorf("EscapedPath = %q, want %q", got.EscapedPath, want)
+		}
+		if got.Query != "" {
+			t.Errorf("Query = %q, want empty — the value must not become a query string", got.Query)
+		}
+	})
+}
+
 func mustClient(t *testing.T, baseURL, token string) *Client {
 	t.Helper()
 	c, err := New(WithBaseURL(baseURL), WithToken(token))

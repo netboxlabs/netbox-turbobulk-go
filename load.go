@@ -26,7 +26,7 @@ func (c *Client) Load(ctx context.Context, model, dataPath string, opts ...LoadO
 	}
 	r.operationLabel = verb + " " + model
 
-	return c.submitFileJob(ctx, c.apiBase()+"/load/", dataPath, r)
+	return c.submitFileJob(ctx, c.apiPath("load"), dataPath, r)
 }
 
 // Validate checks a data file without committing changes. It is Load with
@@ -53,7 +53,7 @@ func (c *Client) Delete(ctx context.Context, model, dataPath string, opts ...Del
 	}
 	r.operationLabel = verb + " " + model
 
-	return c.submitFileJob(ctx, c.apiBase()+"/delete/", dataPath, r)
+	return c.submitFileJob(ctx, c.apiPath("delete"), dataPath, r)
 }
 
 // submitFileJob uploads dataPath to endpoint and, unless WithNoWait was set,

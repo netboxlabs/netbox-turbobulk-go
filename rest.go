@@ -10,6 +10,12 @@ import (
 // RESTGet issues a GET against the NetBox REST API and returns the decoded
 // JSON object. The endpoint is relative to the base URL, with or without a
 // leading slash — for example "/api/dcim/sites/".
+//
+// endpoint is used as given. It is a path rather than a single path segment, so
+// it is not escaped: doing so would turn its separators into %2F and address
+// nothing. Build it from literals, and pass any caller-supplied value through
+// params, which url.Values.Encode escapes. Methods that take an identifier
+// instead of a path — JobStatus, ModelSchema — escape it for you.
 func (c *Client) RESTGet(ctx context.Context, endpoint string, params url.Values) (map[string]any, error) {
 	if !strings.HasPrefix(endpoint, "/") {
 		endpoint = "/" + endpoint
