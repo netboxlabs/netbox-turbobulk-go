@@ -71,8 +71,8 @@ func main() {
 	gpuServersPerLeaf := fs.Int("gpu-servers-per-leaf", 16, "GPU servers per leaf")
 	nicsPerGPUServer := fs.Int("nics-per-gpu-server", 8, "NICs per GPU server")
 	fs.Usage = func() {
-		fmt.Fprintf(fs.Output(), "Usage: %s [flags] <command>\n\n", fs.Name())
-		fmt.Fprint(fs.Output(), "Commands:\n"+
+		_, _ = fmt.Fprintf(fs.Output(), "Usage: %s [flags] <command>\n\n", fs.Name())
+		_, _ = fmt.Fprint(fs.Output(), "Commands:\n"+
 			"  setup     Create infrastructure (site, device types, roles)\n"+
 			"  devices   Create devices and interfaces\n"+
 			"  push      Generate and load cables (the main operation)\n"+
@@ -81,7 +81,7 @@ func main() {
 			"  teardown  Remove all created objects\n\n"+
 			"Flags:\n")
 		fs.PrintDefaults()
-		fmt.Fprint(fs.Output(), "\nScaling: the default topology creates ~35K cables (8 pods).\n"+
+		_, _ = fmt.Fprint(fs.Output(), "\nScaling: the default topology creates ~35K cables (8 pods).\n"+
 			"For ~200K cables, use --pods 40 or adjust the other topology flags.\n")
 	}
 

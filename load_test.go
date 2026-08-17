@@ -42,7 +42,7 @@ func parseMultipart(t *testing.T, rec testutil.Recorded) (map[string][]string, s
 		if err != nil {
 			t.Fatalf("open uploaded file: %v", err)
 		}
-		defer f.Close()
+		defer func() { _ = f.Close() }()
 		// A single Read is not guaranteed to fill the buffer (io.Reader's
 		// contract permits short reads), so use io.ReadAll rather than one
 		// f.Read(buf) call to avoid flaky truncated reads.
@@ -69,11 +69,11 @@ func jobServer(t *testing.T) (*testutil.Server, *Client) {
 	t.Helper()
 	srv := testutil.NewServer(t, func(w http.ResponseWriter, r *http.Request) {
 		if strings.Contains(r.URL.Path, "/jobs/") {
-			w.Write([]byte(`{"job_id":"j1","status":"completed","data":{"rows_affected":3}}`))
+			_, _ = w.Write([]byte(`{"job_id":"j1","status":"completed","data":{"rows_affected":3}}`))
 			return
 		}
 		w.WriteHeader(http.StatusAccepted)
-		w.Write([]byte(`{"job_id":"j1","status":"pending"}`))
+		_, _ = w.Write([]byte(`{"job_id":"j1","status":"pending"}`))
 	})
 	return srv, mustClient(t, srv.URL, "nbt_k.v")
 }
@@ -462,7 +462,7 @@ func TestSubmitWithoutJobIDFailsWhenWaiting(t *testing.T) {
 			t.Run(callName+"/"+bodyName, func(t *testing.T) {
 				srv := testutil.NewServer(t, func(w http.ResponseWriter, r *http.Request) {
 					w.WriteHeader(http.StatusAccepted)
-					w.Write([]byte(body))
+					_, _ = w.Write([]byte(body))
 				})
 				c := mustClient(t, srv.URL, "nbt_k.v")
 				path := writeTempData(t, "d.jsonl", "{}\n")
@@ -489,7 +489,7 @@ func TestSubmitWithoutJobIDFailsWhenWaiting(t *testing.T) {
 func TestLoadWithNoWaitReturnsSubmitResponseWithoutJobID(t *testing.T) {
 	srv := testutil.NewServer(t, func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusAccepted)
-		w.Write([]byte(`{"status":"pending"}`))
+		_, _ = w.Write([]byte(`{"status":"pending"}`))
 	})
 	c := mustClient(t, srv.URL, "nbt_k.v")
 	path := writeTempData(t, "d.jsonl", "{}\n")

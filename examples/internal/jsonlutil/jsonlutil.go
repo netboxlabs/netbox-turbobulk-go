@@ -55,7 +55,10 @@ func CreateStreaming(seq iter.Seq[map[string]any], path string, compress bool) e
 	if err != nil {
 		return fmt.Errorf("create %s: %w", path, err)
 	}
-	defer f.Close()
+	// A write failure surfaces from the flush, the gzip close, or the Sync
+	// below, all of which are checked, so by the time this runs there is no
+	// unreported error left for it to find.
+	defer func() { _ = f.Close() }()
 
 	var w io.Writer = f
 	var gz *gzip.Writer
@@ -94,7 +97,7 @@ func Read(path string) ([]map[string]any, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 
 	var rows []map[string]any
 	sc := bufio.NewScanner(r)
@@ -124,7 +127,7 @@ func RowCount(path string) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 
 	n := 0
 	sc := bufio.NewScanner(r)
@@ -152,14 +155,14 @@ func openMaybeGzip(path string) (*os.File, io.Reader, error) {
 	magic := make([]byte, 2)
 	n, _ := io.ReadFull(f, magic)
 	if _, err := f.Seek(0, io.SeekStart); err != nil {
-		f.Close()
+		_ = f.Close()
 		return nil, nil, fmt.Errorf("seek %s: %w", path, err)
 	}
 
 	if n == 2 && magic[0] == 0x1f && magic[1] == 0x8b {
 		gz, err := gzip.NewReader(f)
 		if err != nil {
-			f.Close()
+			_ = f.Close()
 			return nil, nil, fmt.Errorf("gunzip %s: %w", path, err)
 		}
 		return f, gz, nil

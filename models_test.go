@@ -23,7 +23,7 @@ const siteSchemaJSON = `{
 func schemaServer(t *testing.T, body string) *Client {
 	t.Helper()
 	srv := testutil.NewServer(t, func(w http.ResponseWriter, r *http.Request) {
-		w.Write([]byte(body))
+		_, _ = w.Write([]byte(body))
 	})
 	return mustClient(t, srv.URL, "nbt_k.v")
 }
@@ -141,7 +141,7 @@ func TestTemplateDefaultsByFieldType(t *testing.T) {
 func TestModelsHitsCorrectPath(t *testing.T) {
 	t.Parallel()
 	srv := testutil.NewServer(t, func(w http.ResponseWriter, r *http.Request) {
-		w.Write([]byte(`[{"app_label":"dcim","model_name":"site","full_name":"dcim.site","db_table":"dcim_site","extra":1}]`))
+		_, _ = w.Write([]byte(`[{"app_label":"dcim","model_name":"site","full_name":"dcim.site","db_table":"dcim_site","extra":1}]`))
 	})
 	c := mustClient(t, srv.URL, "nbt_k.v")
 
@@ -163,7 +163,7 @@ func TestModelsHitsCorrectPath(t *testing.T) {
 func TestModelSchemaHitsCorrectPath(t *testing.T) {
 	t.Parallel()
 	srv := testutil.NewServer(t, func(w http.ResponseWriter, r *http.Request) {
-		w.Write([]byte(siteSchemaJSON))
+		_, _ = w.Write([]byte(siteSchemaJSON))
 	})
 	c := mustClient(t, srv.URL, "nbt_k.v")
 

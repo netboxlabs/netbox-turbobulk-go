@@ -222,7 +222,7 @@ func TestLoadMissingFileIsDistinguishable(t *testing.T) {
 func TestValidationErrorUnwrapsEncodingFailures(t *testing.T) {
 	t.Parallel()
 	srv := testutil.NewServer(t, func(w http.ResponseWriter, r *http.Request) {
-		w.Write([]byte(`{"job_id": not valid json`))
+		_, _ = w.Write([]byte(`{"job_id": not valid json`))
 	})
 	c := mustClient(t, srv.URL, "nbt_k.v")
 
@@ -375,7 +375,7 @@ func TestHTTPErrorBodyStaysVerbatimOnTheField(t *testing.T) {
 
 func TestErrorsAsSpecificTypes(t *testing.T) {
 	t.Parallel()
-	var wrapped error = fmt.Errorf("context: %w", &AuthError{StatusCode: 401, Detail: "bad token"})
+	wrapped := fmt.Errorf("context: %w", &AuthError{StatusCode: 401, Detail: "bad token"})
 
 	var authErr *AuthError
 	if !errors.As(wrapped, &authErr) {

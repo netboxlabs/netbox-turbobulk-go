@@ -81,7 +81,7 @@ func Options(url, token string) []turbobulk.ClientOption {
 // Section writes a titled banner, reproducing the examples' 60-character rules.
 func Section(w io.Writer, title string) {
 	rule := strings.Repeat("=", 60)
-	fmt.Fprintf(w, "%s\n%s\n%s\n", rule, title, rule)
+	_, _ = fmt.Fprintf(w, "%s\n%s\n%s\n", rule, title, rule)
 }
 
 // Fatal prints err to stderr and exits non-zero. A *turbobulk.JobFailedError

@@ -90,7 +90,7 @@ func (c *Client) submitFileJob(ctx context.Context, endpoint, dataPath string, r
 	if err != nil {
 		return nil, err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 
 	if err := c.checkResponse(resp); err != nil {
 		return nil, err

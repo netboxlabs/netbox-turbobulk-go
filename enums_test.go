@@ -61,7 +61,7 @@ func TestEnumOptionsReachTheWire(t *testing.T) {
 			t.Run(tc.name, func(t *testing.T) {
 				srv := testutil.NewServer(t, func(w http.ResponseWriter, r *http.Request) {
 					w.WriteHeader(http.StatusAccepted)
-					w.Write([]byte(`{"job_id":"j1","status":"pending"}`))
+					_, _ = w.Write([]byte(`{"job_id":"j1","status":"pending"}`))
 				})
 				c := mustClient(t, srv.URL, "nbt_k.v")
 
@@ -185,10 +185,10 @@ func TestUnknownStatusDoesNotEndPolling(t *testing.T) {
 	srv := testutil.NewServer(t, func(w http.ResponseWriter, r *http.Request) {
 		calls++
 		if calls < 3 {
-			w.Write([]byte(`{"job_id":"j1","status":"some_future_status"}`))
+			_, _ = w.Write([]byte(`{"job_id":"j1","status":"some_future_status"}`))
 			return
 		}
-		w.Write([]byte(`{"job_id":"j1","status":"completed"}`))
+		_, _ = w.Write([]byte(`{"job_id":"j1","status":"completed"}`))
 	})
 	c := mustClient(t, srv.URL, "nbt_k.v")
 

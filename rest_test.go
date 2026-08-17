@@ -17,7 +17,7 @@ import (
 func TestRESTGetNormalizesEndpointAndParams(t *testing.T) {
 	t.Parallel()
 	srv := testutil.NewServer(t, func(w http.ResponseWriter, r *http.Request) {
-		w.Write([]byte(`{"count":1,"results":[{"id":1}]}`))
+		_, _ = w.Write([]byte(`{"count":1,"results":[{"id":1}]}`))
 	})
 	c := mustClient(t, srv.URL, "nbt_k.v")
 
@@ -44,10 +44,10 @@ func TestRESTGetAllFollowsPagination(t *testing.T) {
 		offset := r.URL.Query().Get("offset")
 		switch offset {
 		case "", "0":
-			fmt.Fprintf(w, `{"results":[{"id":1},{"id":2}],"next":%q}`,
+			_, _ = fmt.Fprintf(w, `{"results":[{"id":1},{"id":2}],"next":%q}`,
 				srvURL+"/api/dcim/sites/?limit=1000&offset=1000")
 		case "1000":
-			fmt.Fprintf(w, `{"results":[{"id":3}],"next":null}`)
+			_, _ = fmt.Fprintf(w, `{"results":[{"id":3}],"next":null}`)
 		default:
 			t.Errorf("unexpected offset %q", offset)
 		}
@@ -75,7 +75,7 @@ func TestRESTGetAllFollowsPagination(t *testing.T) {
 func TestRESTGetAllStopsOnEmptyNext(t *testing.T) {
 	t.Parallel()
 	srv := testutil.NewServer(t, func(w http.ResponseWriter, r *http.Request) {
-		w.Write([]byte(`{"results":[{"id":1}],"next":""}`))
+		_, _ = w.Write([]byte(`{"results":[{"id":1}],"next":""}`))
 	})
 	c := mustClient(t, srv.URL, "nbt_k.v")
 
@@ -100,12 +100,12 @@ func TestRESTGetAllHandlesLongAscendingSequence(t *testing.T) {
 	srv := testutil.NewServer(t, func(w http.ResponseWriter, r *http.Request) {
 		offset := r.URL.Query().Get("offset")
 		if next, ok := nextOffset[offset]; ok {
-			fmt.Fprintf(w, `{"results":[{"offset":%q}],"next":%q}`, offset,
+			_, _ = fmt.Fprintf(w, `{"results":[{"offset":%q}],"next":%q}`, offset,
 				srvURL+"/api/dcim/sites/?limit=1000&offset="+next)
 			return
 		}
 		if offset == "3000" {
-			w.Write([]byte(`{"results":[{"offset":"3000"}],"next":null}`))
+			_, _ = w.Write([]byte(`{"results":[{"offset":"3000"}],"next":null}`))
 			return
 		}
 		t.Errorf("unexpected offset %q", offset)
@@ -133,7 +133,7 @@ func TestRESTGetAllStopsOnConstantOffsetCycle(t *testing.T) {
 	srv := testutil.NewServer(t, func(w http.ResponseWriter, r *http.Request) {
 		// Every response reports the same next offset no matter what was
 		// requested — a server that never advances.
-		fmt.Fprintf(w, `{"results":[{"id":1}],"next":%q}`,
+		_, _ = fmt.Fprintf(w, `{"results":[{"id":1}],"next":%q}`,
 			srvURL+"/api/dcim/sites/?limit=1000&offset=1000")
 	})
 	srvURL = srv.URL
@@ -177,7 +177,7 @@ func TestRESTGetAllStopsOnAlternatingOffsetCycle(t *testing.T) {
 		if offset == "1000" {
 			next = "0"
 		}
-		fmt.Fprintf(w, `{"results":[{"offset":%q}],"next":%q}`, offset,
+		_, _ = fmt.Fprintf(w, `{"results":[{"offset":%q}],"next":%q}`, offset,
 			srvURL+"/api/dcim/sites/?limit=1000&offset="+next)
 	})
 	srvURL = srv.URL
@@ -223,7 +223,7 @@ func TestRESTGetAllFailsOnMalformedPage(t *testing.T) {
 			var srvURL string
 			srv := testutil.NewServer(t, func(w http.ResponseWriter, r *http.Request) {
 				if r.URL.Query().Get("offset") == "" {
-					fmt.Fprintf(w, `{"results":[{"id":1}],"next":%q}`,
+					_, _ = fmt.Fprintf(w, `{"results":[{"id":1}],"next":%q}`,
 						srvURL+"/api/dcim/sites/?limit=1000&offset=1000")
 					return
 				}
@@ -231,7 +231,7 @@ func TestRESTGetAllFailsOnMalformedPage(t *testing.T) {
 				if strings.Contains(body, "%s") {
 					body = fmt.Sprintf(body, srvURL)
 				}
-				w.Write([]byte(body))
+				_, _ = w.Write([]byte(body))
 			})
 			srvURL = srv.URL
 			c := mustClient(t, srv.URL, "nbt_k.v")
@@ -259,10 +259,10 @@ func TestRESTGetAllHonorsCallerLimitAsPageSize(t *testing.T) {
 	srv := testutil.NewServer(t, func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Query().Get("offset") {
 		case "":
-			fmt.Fprintf(w, `{"results":[{"id":1},{"id":2}],"next":%q}`,
+			_, _ = fmt.Fprintf(w, `{"results":[{"id":1},{"id":2}],"next":%q}`,
 				srvURL+"/api/dcim/sites/?limit=2&offset=2")
 		case "2":
-			w.Write([]byte(`{"results":[{"id":3}],"next":null}`))
+			_, _ = w.Write([]byte(`{"results":[{"id":3}],"next":null}`))
 		default:
 			t.Errorf("unexpected offset %q", r.URL.Query().Get("offset"))
 		}
@@ -289,7 +289,7 @@ func TestRESTGetAllHonorsCallerLimitAsPageSize(t *testing.T) {
 func TestRESTGetAllDoesNotMutateCallerParams(t *testing.T) {
 	t.Parallel()
 	srv := testutil.NewServer(t, func(w http.ResponseWriter, r *http.Request) {
-		w.Write([]byte(`{"results":[{"id":1}],"next":""}`))
+		_, _ = w.Write([]byte(`{"results":[{"id":1}],"next":""}`))
 	})
 	c := mustClient(t, srv.URL, "nbt_k.v")
 
@@ -316,7 +316,7 @@ func TestRESTGetAllDoesNotMutateCallerParams(t *testing.T) {
 func TestContentTypeIDReturnsMatch(t *testing.T) {
 	t.Parallel()
 	srv := testutil.NewServer(t, func(w http.ResponseWriter, r *http.Request) {
-		w.Write([]byte(`{"results":[{"id":42,"app_label":"dcim","model":"interface"}]}`))
+		_, _ = w.Write([]byte(`{"results":[{"id":42,"app_label":"dcim","model":"interface"}]}`))
 	})
 	c := mustClient(t, srv.URL, "nbt_k.v")
 
@@ -340,7 +340,7 @@ func TestContentTypeIDReturnsMatch(t *testing.T) {
 func TestContentTypeIDNotFound(t *testing.T) {
 	t.Parallel()
 	srv := testutil.NewServer(t, func(w http.ResponseWriter, r *http.Request) {
-		w.Write([]byte(`{"results":[]}`))
+		_, _ = w.Write([]byte(`{"results":[]}`))
 	})
 	c := mustClient(t, srv.URL, "nbt_k.v")
 
@@ -380,7 +380,7 @@ func TestContentTypeIDRejectsMismatchedResponse(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			srv := testutil.NewServer(t, func(w http.ResponseWriter, r *http.Request) {
-				w.Write([]byte(tt.body))
+				_, _ = w.Write([]byte(tt.body))
 			})
 			c := mustClient(t, srv.URL, "nbt_k.v")
 
@@ -414,7 +414,7 @@ func TestContentTypeIDMalformedResponses(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			srv := testutil.NewServer(t, func(w http.ResponseWriter, r *http.Request) {
-				w.Write([]byte(tt.body))
+				_, _ = w.Write([]byte(tt.body))
 			})
 			c := mustClient(t, srv.URL, "nbt_k.v")
 

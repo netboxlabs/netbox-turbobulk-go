@@ -532,7 +532,7 @@ func loadPrereq(ctx context.Context, c *turbobulk.Client, model, tmpName string,
 	if err := jsonlutil.Create(rows, path, true); err != nil {
 		return err
 	}
-	defer os.Remove(path)
+	defer func() { _ = os.Remove(path) }()
 	_, err := c.Load(ctx, model, path, turbobulk.WithProgress(nil))
 	return err
 }

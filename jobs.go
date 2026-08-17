@@ -31,7 +31,10 @@ type Progress struct {
 // w, reproducing the output the Python client printed when verbose was set.
 func LogProgress(w io.Writer) func(Progress) {
 	return func(p Progress) {
-		fmt.Fprintf(w, "[%.1fs] %s: %s\n", p.Elapsed.Seconds(), p.Operation, p.Status)
+		// Progress output is advisory: a caller whose writer is failing will
+		// find out from whatever it does with that writer, and dropping the
+		// callback's own work would be worse than a lost log line.
+		_, _ = fmt.Fprintf(w, "[%.1fs] %s: %s\n", p.Elapsed.Seconds(), p.Operation, p.Status)
 		if p.Result == nil || p.Status != StatusCompleted {
 			return
 		}
@@ -43,7 +46,7 @@ func LogProgress(w io.Writer) func(Progress) {
 		if p.Result.DurationSeconds != nil {
 			duration = trimFloat(*p.Result.DurationSeconds)
 		}
-		fmt.Fprintf(w, "Completed: %s rows in %ss\n", rows, duration)
+		_, _ = fmt.Fprintf(w, "Completed: %s rows in %ss\n", rows, duration)
 	}
 }
 

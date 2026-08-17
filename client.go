@@ -227,7 +227,7 @@ func (c *Client) get(ctx context.Context, rawURL string, params url.Values, out 
 	if err != nil {
 		return err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 
 	if err := c.checkResponse(resp); err != nil {
 		return err
@@ -267,7 +267,9 @@ func (c *Client) postMultipart(ctx context.Context, rawURL string, form url.Valu
 	mw := multipart.NewWriter(pw)
 
 	go func() {
-		defer f.Close()
+		// Read-only handle: nothing is buffered, so a close error cannot mean
+		// lost data and there is no caller left to report it to.
+		defer func() { _ = f.Close() }()
 		// Repeated keys are preserved: url.Values maps a key to a slice and
 		// every element becomes its own form field.
 		for key, vals := range form {
@@ -292,7 +294,9 @@ func (c *Client) postMultipart(ctx context.Context, rawURL string, form url.Valu
 
 	req, err := c.newRequest(ctx, http.MethodPost, rawURL, pr)
 	if err != nil {
-		pr.Close()
+		// Unblocks the goroutine above, which is otherwise left writing into a
+		// pipe nobody will read. *io.PipeReader.Close cannot fail.
+		_ = pr.Close()
 		return nil, err
 	}
 	req.Header.Set("Content-Type", mw.FormDataContentType())

@@ -41,7 +41,10 @@ func Create(cols map[string][]any, path string) error {
 	if err != nil {
 		return fmt.Errorf("create %s: %w", path, err)
 	}
-	defer f.Close()
+	// The parquet writer's Close below is what flushes the footer into f, and
+	// that one is checked, so a write failure is already reported by the time
+	// this runs.
+	defer func() { _ = f.Close() }()
 
 	w := parquet.NewGenericWriter[map[string]any](f, schema)
 	rows := make([]map[string]any, n)
@@ -77,7 +80,7 @@ func Read(path string) (map[string][]any, error) {
 	if err != nil {
 		return nil, fmt.Errorf("open %s: %w", path, err)
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 
 	st, err := f.Stat()
 	if err != nil {
@@ -124,7 +127,7 @@ func Read(path string) (map[string][]any, error) {
 				// page, disk error) must not be mistaken for a clean end of
 				// row group: returning nil here would silently hand the
 				// caller a partial result.
-				rr.Close()
+				_ = rr.Close()
 				return nil, fmt.Errorf("read %s: %w", path, err)
 			}
 		}
@@ -142,7 +145,7 @@ func RowCount(path string) (int, error) {
 	if err != nil {
 		return 0, fmt.Errorf("open %s: %w", path, err)
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 
 	st, err := f.Stat()
 	if err != nil {
@@ -260,8 +263,10 @@ func SchemaSite() []string {
 
 // SchemaDevice returns the column names for dcim.device.
 func SchemaDevice() []string {
-	return []string{"name", "device_type_id", "role_id", "site_id", "rack_id",
-		"position", "face", "status", "serial", "asset_tag", "custom_field_data"}
+	return []string{
+		"name", "device_type_id", "role_id", "site_id", "rack_id",
+		"position", "face", "status", "serial", "asset_tag", "custom_field_data",
+	}
 }
 
 // SchemaInterface returns the column names for dcim.interface.

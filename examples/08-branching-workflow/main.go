@@ -887,7 +887,7 @@ func rawRequest(ctx context.Context, c *turbobulk.Client, method, endpoint strin
 	if err != nil {
 		return 0, nil, fmt.Errorf("turbobulk: %s %s: %w", method, u, err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 
 	body, err := io.ReadAll(resp.Body)
 	if err != nil {

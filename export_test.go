@@ -18,7 +18,7 @@ func TestExportSendsJSONBodyWithDefaults(t *testing.T) {
 	t.Parallel()
 	srv := testutil.NewServer(t, func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
-		w.Write([]byte(`{"cached":false,"data_changed":true}`))
+		_, _ = w.Write([]byte(`{"cached":false,"data_changed":true}`))
 	})
 	c := mustClient(t, srv.URL, "nbt_k.v")
 
@@ -75,11 +75,11 @@ func TestExportCacheHitDownloadsFile(t *testing.T) {
 	t.Parallel()
 	srv := testutil.NewServer(t, func(w http.ResponseWriter, r *http.Request) {
 		if strings.Contains(r.URL.Path, "/cache/") {
-			w.Write([]byte("cached rows"))
+			_, _ = w.Write([]byte("cached rows"))
 			return
 		}
 		w.WriteHeader(http.StatusOK)
-		w.Write([]byte(`{"cached":true,"cache_key":"k1","row_count":7,
+		_, _ = w.Write([]byte(`{"cached":true,"cache_key":"k1","row_count":7,
 			"download_url":"/api/plugins/turbobulk/cache/k1/download/"}`))
 	})
 	c := mustClient(t, srv.URL, "nbt_k.v")
@@ -109,12 +109,12 @@ func TestExportCacheMissPollsThenDownloads(t *testing.T) {
 	srv := testutil.NewServer(t, func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case strings.HasSuffix(r.URL.Path, "/download/"):
-			w.Write([]byte("fresh rows"))
+			_, _ = w.Write([]byte("fresh rows"))
 		case strings.Contains(r.URL.Path, "/jobs/"):
-			w.Write([]byte(`{"job_id":"j1","status":"completed","data":{"rows_affected":5}}`))
+			_, _ = w.Write([]byte(`{"job_id":"j1","status":"completed","data":{"rows_affected":5}}`))
 		default:
 			w.WriteHeader(http.StatusAccepted)
-			w.Write([]byte(`{"job_id":"j1","status":"pending","cached":false}`))
+			_, _ = w.Write([]byte(`{"job_id":"j1","status":"pending","cached":false}`))
 		}
 	})
 	c := mustClient(t, srv.URL, "nbt_k.v")
@@ -163,13 +163,13 @@ func TestExportDownloadURLPrecedence(t *testing.T) {
 			srv := testutil.NewServer(t, func(w http.ResponseWriter, r *http.Request) {
 				switch {
 				case strings.Contains(r.URL.Path, "/jobs/") && !strings.HasSuffix(r.URL.Path, "/download/"):
-					w.Write([]byte(tc.jobBody))
+					_, _ = w.Write([]byte(tc.jobBody))
 				case r.URL.Path == "/api/plugins/turbobulk/export/":
 					w.WriteHeader(http.StatusAccepted)
-					w.Write([]byte(`{"job_id":"j1","status":"pending"}`))
+					_, _ = w.Write([]byte(`{"job_id":"j1","status":"pending"}`))
 				default:
 					downloadPath = r.URL.Path
-					w.Write([]byte("x"))
+					_, _ = w.Write([]byte("x"))
 				}
 			})
 			c := mustClient(t, srv.URL, "nbt_k.v")
@@ -190,7 +190,7 @@ func TestExportNon2xxIsHTTPError(t *testing.T) {
 	t.Parallel()
 	srv := testutil.NewServer(t, func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusInternalServerError)
-		w.Write([]byte(`{"detail":"boom"}`))
+		_, _ = w.Write([]byte(`{"detail":"boom"}`))
 	})
 	c := mustClient(t, srv.URL, "nbt_k.v")
 
@@ -208,7 +208,7 @@ func TestExportWithNoWaitReturnsSubmitResponseWithoutDownloading(t *testing.T) {
 	t.Parallel()
 	srv := testutil.NewServer(t, func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusAccepted)
-		w.Write([]byte(`{"job_id":"j1","status":"pending","cached":false}`))
+		_, _ = w.Write([]byte(`{"job_id":"j1","status":"pending","cached":false}`))
 	})
 	c := mustClient(t, srv.URL, "nbt_k.v")
 
@@ -295,7 +295,7 @@ func TestExportBodyWireForm(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			srv := testutil.NewServer(t, func(w http.ResponseWriter, r *http.Request) {
 				w.WriteHeader(http.StatusAccepted)
-				w.Write([]byte(`{"job_id":"j1","status":"pending"}`))
+				_, _ = w.Write([]byte(`{"job_id":"j1","status":"pending"}`))
 			})
 			c := mustClient(t, srv.URL, "nbt_k.v")
 
@@ -316,7 +316,7 @@ func TestPresignedFailureIsNotAnAuthError(t *testing.T) {
 		t.Run(http.StatusText(status), func(t *testing.T) {
 			storage := testutil.NewServer(t, func(w http.ResponseWriter, r *http.Request) {
 				w.WriteHeader(status)
-				w.Write([]byte(`<?xml version="1.0" encoding="UTF-8"?>` + "\n" +
+				_, _ = w.Write([]byte(`<?xml version="1.0" encoding="UTF-8"?>` + "\n" +
 					`<Error><Code>AccessDenied</Code>` + "\n" +
 					`<Message>Request has expired</Message></Error>`))
 			})
@@ -369,7 +369,7 @@ func TestNetBoxDownloadFailureIsStillAnAuthError(t *testing.T) {
 	t.Parallel()
 	srv := testutil.NewServer(t, func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusForbidden)
-		w.Write([]byte(`{"detail":"Invalid token"}`))
+		_, _ = w.Write([]byte(`{"detail":"Invalid token"}`))
 	})
 	c := mustClient(t, srv.URL, "legacy-format-token-value")
 
@@ -392,7 +392,7 @@ func TestDownloadFollowsRedirectWithoutAuthHeader(t *testing.T) {
 	storage := testutil.NewServer(t, func(w http.ResponseWriter, r *http.Request) {
 		presignedHit = true
 		presignedAuth = r.Header.Get("Authorization")
-		w.Write([]byte("real file data"))
+		_, _ = w.Write([]byte("real file data"))
 	})
 
 	srv := testutil.NewServer(t, func(w http.ResponseWriter, r *http.Request) {
@@ -432,7 +432,7 @@ func TestDirectStorageDownloadSendsNoToken(t *testing.T) {
 	storage := testutil.NewServer(t, func(w http.ResponseWriter, r *http.Request) {
 		hit = true
 		gotAuth = r.Header.Get("Authorization")
-		w.Write([]byte("real file data"))
+		_, _ = w.Write([]byte("real file data"))
 	})
 	c := mustClient(t, "http://netbox.example.invalid", "nbt_k.v")
 
@@ -459,7 +459,7 @@ func TestDirectStorageFailureIsNotAnAuthError(t *testing.T) {
 	t.Parallel()
 	storage := testutil.NewServer(t, func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusForbidden)
-		w.Write([]byte(`<Error><Code>SignatureDoesNotMatch</Code>` +
+		_, _ = w.Write([]byte(`<Error><Code>SignatureDoesNotMatch</Code>` +
 			`<Message>Request has expired</Message></Error>`))
 	})
 	c := mustClient(t, "http://netbox.example.invalid", "legacy-format-token-value")
@@ -494,15 +494,15 @@ func TestExportToAThirdPartyFileURLSendsNoToken(t *testing.T) {
 	var gotAuth string
 	storage := testutil.NewServer(t, func(w http.ResponseWriter, r *http.Request) {
 		gotAuth = r.Header.Get("Authorization")
-		w.Write([]byte("x"))
+		_, _ = w.Write([]byte("x"))
 	})
 	srv := testutil.NewServer(t, func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/api/plugins/turbobulk/export/" {
 			w.WriteHeader(http.StatusAccepted)
-			w.Write([]byte(`{"job_id":"j1","status":"pending"}`))
+			_, _ = w.Write([]byte(`{"job_id":"j1","status":"pending"}`))
 			return
 		}
-		w.Write([]byte(`{"job_id":"j1","status":"completed","data":{"file_url":"` +
+		_, _ = w.Write([]byte(`{"job_id":"j1","status":"completed","data":{"file_url":"` +
 			storage.URL + `/bucket/f.jsonl.gz?sig=abc"}}`))
 	})
 	c := mustClient(t, srv.URL, "nbt_k.v")
@@ -530,7 +530,7 @@ func TestSameHostRedirectKeepsTheToken(t *testing.T) {
 			return
 		}
 		downloadAuth = r.Header.Get("Authorization")
-		w.Write([]byte("x"))
+		_, _ = w.Write([]byte("x"))
 	})
 	c := mustClient(t, srv.URL, "nbt_k.v")
 
@@ -552,7 +552,7 @@ func TestAbsoluteNetBoxDownloadURLStillCarriesTheToken(t *testing.T) {
 	var gotAuth string
 	srv := testutil.NewServer(t, func(w http.ResponseWriter, r *http.Request) {
 		gotAuth = r.Header.Get("Authorization")
-		w.Write([]byte("x"))
+		_, _ = w.Write([]byte("x"))
 	})
 	c := mustClient(t, srv.URL, "nbt_k.v")
 
@@ -682,7 +682,7 @@ func TestResolveLocation(t *testing.T) {
 func TestDownloadDirect200WritesFile(t *testing.T) {
 	t.Parallel()
 	srv := testutil.NewServer(t, func(w http.ResponseWriter, r *http.Request) {
-		w.Write([]byte("local file bytes"))
+		_, _ = w.Write([]byte("local file bytes"))
 	})
 	c := mustClient(t, srv.URL, "nbt_k.v")
 
@@ -702,7 +702,7 @@ func TestDownloadRelativeURLPrependsBaseURL(t *testing.T) {
 	var gotPath string
 	srv := testutil.NewServer(t, func(w http.ResponseWriter, r *http.Request) {
 		gotPath = r.URL.Path
-		w.Write([]byte("data"))
+		_, _ = w.Write([]byte("data"))
 	})
 	c := mustClient(t, srv.URL, "nbt_k.v")
 
@@ -720,7 +720,7 @@ func TestDownloadErrorPropagates(t *testing.T) {
 	t.Parallel()
 	srv := testutil.NewServer(t, func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNotFound)
-		w.Write([]byte(`{"detail":"no such job"}`))
+		_, _ = w.Write([]byte(`{"detail":"no such job"}`))
 	})
 	c := mustClient(t, srv.URL, "nbt_k.v")
 
@@ -738,7 +738,7 @@ func TestDownloadErrorPropagates(t *testing.T) {
 func TestDownloadTempFileSuffixByFormat(t *testing.T) {
 	t.Parallel()
 	srv := testutil.NewServer(t, func(w http.ResponseWriter, r *http.Request) {
-		w.Write([]byte("x"))
+		_, _ = w.Write([]byte("x"))
 	})
 	c := mustClient(t, srv.URL, "nbt_k.v")
 
@@ -747,7 +747,7 @@ func TestDownloadTempFileSuffixByFormat(t *testing.T) {
 		if err != nil {
 			t.Fatalf("downloadExportFile(%s): %v", format, err)
 		}
-		defer os.Remove(got)
+		defer func() { _ = os.Remove(got) }()
 		if !strings.HasSuffix(got, suffix) {
 			t.Errorf("format %s produced %q, want suffix %q", format, got, suffix)
 		}
@@ -757,7 +757,7 @@ func TestDownloadTempFileSuffixByFormat(t *testing.T) {
 func TestCheckExportCacheDoesNotDownload(t *testing.T) {
 	t.Parallel()
 	srv := testutil.NewServer(t, func(w http.ResponseWriter, r *http.Request) {
-		w.Write([]byte(`{"cached":true,"cache_key":"k1","download_url":"/should/not/be/fetched/"}`))
+		_, _ = w.Write([]byte(`{"cached":true,"cache_key":"k1","download_url":"/should/not/be/fetched/"}`))
 	})
 	c := mustClient(t, srv.URL, "nbt_k.v")
 
@@ -773,7 +773,9 @@ func TestCheckExportCacheDoesNotDownload(t *testing.T) {
 	}
 
 	var body map[string]any
-	json.Unmarshal(srv.Last(t).Body, &body)
+	if err := json.Unmarshal(srv.Last(t).Body, &body); err != nil {
+		t.Fatalf("decoding request body: %v", err)
+	}
 	if body["check_cache_only"] != true {
 		t.Errorf("body[check_cache_only] = %v, want true", body["check_cache_only"])
 	}
@@ -789,7 +791,7 @@ func TestDownloadPresignedRejectionIsNotAnAuthError(t *testing.T) {
 	storage := testutil.NewServer(t, func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/xml")
 		w.WriteHeader(http.StatusForbidden)
-		w.Write([]byte(s3Body))
+		_, _ = w.Write([]byte(s3Body))
 	})
 	srv := testutil.NewServer(t, func(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, storage.URL+"/bucket/file.jsonl.gz?sig=abc", http.StatusFound)
@@ -825,7 +827,7 @@ func TestDownloadPresignedRejectionIsNotAnAuthError(t *testing.T) {
 func TestDownloadNetBox403IsStillAnAuthError(t *testing.T) {
 	srv := testutil.NewServer(t, func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusForbidden)
-		w.Write([]byte(`{"detail":"Invalid token"}`))
+		_, _ = w.Write([]byte(`{"detail":"Invalid token"}`))
 	})
 	c := mustClient(t, srv.URL, "nbt_k.v")
 

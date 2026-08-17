@@ -172,12 +172,16 @@ func TestSchemaHelpersNameExpectedColumns(t *testing.T) {
 		want []string
 	}{
 		{"site", SchemaSite(), []string{"name", "slug", "status", "facility", "description"}},
-		{"device", SchemaDevice(), []string{"name", "device_type_id", "role_id", "site_id", "rack_id",
-			"position", "face", "status", "serial", "asset_tag", "custom_field_data"}},
+		{"device", SchemaDevice(), []string{
+			"name", "device_type_id", "role_id", "site_id", "rack_id",
+			"position", "face", "status", "serial", "asset_tag", "custom_field_data",
+		}},
 		{"interface", SchemaInterface(), []string{"device_id", "name", "type", "enabled", "description"}},
 		{"cable", SchemaCable(), []string{"type", "status", "label", "color", "length", "length_unit"}},
-		{"cableTermination", SchemaCableTermination(), []string{"cable_id", "cable_end",
-			"termination_type_id", "termination_id"}},
+		{"cableTermination", SchemaCableTermination(), []string{
+			"cable_id", "cable_end",
+			"termination_type_id", "termination_id",
+		}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

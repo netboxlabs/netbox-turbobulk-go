@@ -69,7 +69,7 @@ func (c *Client) Export(ctx context.Context, model string, opts ...ExportOption)
 	if err != nil {
 		return nil, err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 
 	// A 304 means the caller's cached copy is current. Not an error, and it
 	// must be handled before checkResponse, which would otherwise turn any
@@ -193,7 +193,7 @@ func (c *Client) downloadExportFile(ctx context.Context, rawURL, outputPath stri
 
 	if isRedirect(resp.StatusCode) {
 		location := resp.Header.Get("Location")
-		resp.Body.Close()
+		_ = resp.Body.Close()
 		if location == "" {
 			return "", &HTTPError{StatusCode: resp.StatusCode, Status: resp.Status}
 		}
@@ -202,7 +202,7 @@ func (c *Client) downloadExportFile(ctx context.Context, rawURL, outputPath stri
 			return "", err
 		}
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 
 	// A 403 from cloud storage means the presigned URL is expired or rejected,
 	// not that the NetBox token is wrong — the token was never sent there. Using
@@ -227,16 +227,27 @@ func (c *Client) downloadExportFile(ctx context.Context, rawURL, outputPath stri
 			return "", &ConnectionError{Op: "create temp file", Err: err}
 		}
 		dest = f.Name()
-		f.Close()
+		// Only the name was wanted; the empty file is reopened below, so there
+		// is nothing buffered for this close to fail on.
+		_ = f.Close()
 	}
 
 	f, err := os.Create(dest)
 	if err != nil {
 		return "", &ConnectionError{Op: "create " + dest, Err: err}
 	}
-	defer f.Close()
+	// Covers the error returns below, where the file is being abandoned and a
+	// close error cannot change the outcome. The successful path closes
+	// explicitly instead, and this second close is then a no-op.
+	defer func() { _ = f.Close() }()
 
 	if _, err := io.Copy(f, resp.Body); err != nil {
+		return "", &ConnectionError{Op: "write " + dest, Err: err}
+	}
+	// Closing is what flushes the last write and reports a failure the copy
+	// above could not see -- a full disk, or a network mount dropping out.
+	// Ignoring it here would return the path to a truncated export as success.
+	if err := f.Close(); err != nil {
 		return "", &ConnectionError{Op: "write " + dest, Err: err}
 	}
 	return dest, nil

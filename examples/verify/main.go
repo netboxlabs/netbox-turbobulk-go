@@ -186,7 +186,7 @@ func verifyDryRun(ctx context.Context, c *turbobulk.Client) bool {
 		fmt.Printf("  %s Dry-run validation failed: %v\n", checkMark(false), err)
 		return false
 	}
-	defer os.Remove(path)
+	defer func() { _ = os.Remove(path) }()
 
 	result, err := c.Validate(ctx, "dcim.site", path, turbobulk.WithProgress(nil))
 	if err != nil {
@@ -226,7 +226,7 @@ func verifyTestData(ctx context.Context, c *turbobulk.Client) bool {
 		fmt.Printf("  %s Test data verification failed: %v\n", checkMark(false), err)
 		return false
 	}
-	defer os.Remove(insertPath)
+	defer func() { _ = os.Remove(insertPath) }()
 
 	result, err := c.Load(ctx, "dcim.site", insertPath, turbobulk.WithProgress(nil))
 	if err != nil {
@@ -259,7 +259,7 @@ func verifyTestData(ctx context.Context, c *turbobulk.Client) bool {
 		fmt.Printf("  %s Test data verification failed: %v\n", checkMark(false), err)
 		return false
 	}
-	defer os.Remove(deletePath)
+	defer func() { _ = os.Remove(deletePath) }()
 
 	delResult, err := c.Delete(ctx, "dcim.site", deletePath, turbobulk.WithProgress(nil))
 	if err != nil {

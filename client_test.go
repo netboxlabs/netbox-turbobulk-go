@@ -213,7 +213,7 @@ func TestInsecureSkipVerifyRejectsWrappedTransport(t *testing.T) {
 // really off, not just that the option was recorded.
 func TestInsecureSkipVerifyAcceptsSelfSignedCert(t *testing.T) {
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Write([]byte(`[]`))
+		_, _ = w.Write([]byte(`[]`))
 	}))
 	t.Cleanup(srv.Close)
 
@@ -242,7 +242,7 @@ func probe(t *testing.T, c *Client) error {
 func TestAuthHeaderForV2Token(t *testing.T) {
 	t.Parallel()
 	srv := testutil.NewServer(t, func(w http.ResponseWriter, r *http.Request) {
-		w.Write([]byte(`[]`))
+		_, _ = w.Write([]byte(`[]`))
 	})
 	c := mustClient(t, srv.URL, "nbt_key123.plaintextvalue")
 
@@ -258,7 +258,7 @@ func TestAuthHeaderForV2Token(t *testing.T) {
 func TestAuthHeaderForV1Token(t *testing.T) {
 	t.Parallel()
 	srv := testutil.NewServer(t, func(w http.ResponseWriter, r *http.Request) {
-		w.Write([]byte(`[]`))
+		_, _ = w.Write([]byte(`[]`))
 	})
 	c := mustClient(t, srv.URL, "0123456789abcdef0123456789abcdef01234567")
 
@@ -275,7 +275,7 @@ func TestAuthError403WithNonNBTTokenIncludesHint(t *testing.T) {
 	t.Parallel()
 	srv := testutil.NewServer(t, func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusForbidden)
-		w.Write([]byte(`{"detail":"Invalid v1 token"}`))
+		_, _ = w.Write([]byte(`{"detail":"Invalid v1 token"}`))
 	})
 	c := mustClient(t, srv.URL, "plaintext-only-token-value-40chars0000")
 
@@ -296,7 +296,7 @@ func TestAuthError403WithNBTTokenHasNoHint(t *testing.T) {
 	t.Parallel()
 	srv := testutil.NewServer(t, func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusForbidden)
-		w.Write([]byte(`{"detail":"Invalid v2 token"}`))
+		_, _ = w.Write([]byte(`{"detail":"Invalid v2 token"}`))
 	})
 	c := mustClient(t, srv.URL, "nbt_key123456ab.plaintextvalue")
 
@@ -318,7 +318,7 @@ func TestAuthError401WithNonNBTTokenIncludesHint(t *testing.T) {
 	t.Parallel()
 	srv := testutil.NewServer(t, func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusUnauthorized)
-		w.Write([]byte(`{"detail":"Invalid v1 token"}`))
+		_, _ = w.Write([]byte(`{"detail":"Invalid v1 token"}`))
 	})
 	c := mustClient(t, srv.URL, "some-legacy-token")
 
@@ -332,7 +332,7 @@ func TestWritesDisabledIsNotAnAuthError(t *testing.T) {
 	t.Parallel()
 	srv := testutil.NewServer(t, func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusForbidden)
-		w.Write([]byte(`{"detail":"TurboBulk write operations are disabled. Set 'enable_writes' to True in PLUGINS_CONFIG to enable."}`))
+		_, _ = w.Write([]byte(`{"detail":"TurboBulk write operations are disabled. Set 'enable_writes' to True in PLUGINS_CONFIG to enable."}`))
 	})
 	c := mustClient(t, srv.URL, "nbt_key123456ab.plaintextvalue")
 
@@ -357,7 +357,7 @@ func TestNonAuthErrorIsHTTPError(t *testing.T) {
 	t.Parallel()
 	srv := testutil.NewServer(t, func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusInternalServerError)
-		w.Write([]byte(`{"error":"boom"}`))
+		_, _ = w.Write([]byte(`{"error":"boom"}`))
 	})
 	c := mustClient(t, srv.URL, "test-token")
 
@@ -389,7 +389,7 @@ func TestClientStringRedactsToken(t *testing.T) {
 		"%v":  fmt.Sprintf("%v", c),
 		"%+v": fmt.Sprintf("%+v", c),
 		//lint:ignore S1025 the %s verb is the subject of this assertion, not a detour around String
-		"%s":         fmt.Sprintf("%s", c),
+		"%s":         fmt.Sprintf("%s", c), //nolint:staticcheck // S1025: see the lint:ignore above; golangci-lint does not read that form
 		"fmt.Sprint": fmt.Sprint(c),
 		"String":     c.String(),
 		"nested in struct": fmt.Sprintf("%+v", struct {
@@ -481,12 +481,12 @@ func TestClientIsSafeForConcurrentUse(t *testing.T) {
 	srv := testutil.NewServer(t, func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case strings.Contains(r.URL.Path, "/jobs/"):
-			w.Write([]byte(`{"job_id":"j1","status":"completed","data":{"rows_affected":1}}`))
+			_, _ = w.Write([]byte(`{"job_id":"j1","status":"completed","data":{"rows_affected":1}}`))
 		case strings.Contains(r.URL.Path, "/models/"):
-			w.Write([]byte(`[{"app_label":"dcim","model_name":"site"}]`))
+			_, _ = w.Write([]byte(`[{"app_label":"dcim","model_name":"site"}]`))
 		default:
 			w.WriteHeader(http.StatusAccepted)
-			w.Write([]byte(`{"job_id":"j1","status":"pending"}`))
+			_, _ = w.Write([]byte(`{"job_id":"j1","status":"pending"}`))
 		}
 	})
 	c := mustClient(t, srv.URL, "nbt_k.v")
@@ -584,7 +584,7 @@ func TestPathSegmentsEscapedOnTheWire(t *testing.T) {
 
 	t.Run("JobStatus", func(t *testing.T) {
 		srv := testutil.NewServer(t, func(w http.ResponseWriter, r *http.Request) {
-			w.Write([]byte(`{"job_id":"x","status":"completed"}`))
+			_, _ = w.Write([]byte(`{"job_id":"x","status":"completed"}`))
 		})
 		c := mustClient(t, srv.URL, "nbt_k.v")
 
@@ -603,7 +603,7 @@ func TestPathSegmentsEscapedOnTheWire(t *testing.T) {
 
 	t.Run("ModelSchema", func(t *testing.T) {
 		srv := testutil.NewServer(t, func(w http.ResponseWriter, r *http.Request) {
-			w.Write([]byte(`{"app_label":"dcim","model_name":"site"}`))
+			_, _ = w.Write([]byte(`{"app_label":"dcim","model_name":"site"}`))
 		})
 		c := mustClient(t, srv.URL, "nbt_k.v")
 

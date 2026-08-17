@@ -17,7 +17,7 @@ import (
 func TestJobStatusHitsCorrectPath(t *testing.T) {
 	t.Parallel()
 	srv := testutil.NewServer(t, func(w http.ResponseWriter, r *http.Request) {
-		w.Write([]byte(`{"job_id":"abc-123","status":"completed"}`))
+		_, _ = w.Write([]byte(`{"job_id":"abc-123","status":"completed"}`))
 	})
 	c := mustClient(t, srv.URL, "nbt_k.v")
 
@@ -39,11 +39,11 @@ func TestWaitForJobPollsUntilCompleted(t *testing.T) {
 	srv := testutil.NewServer(t, func(w http.ResponseWriter, r *http.Request) {
 		switch calls.Add(1) {
 		case 1:
-			w.Write([]byte(`{"job_id":"j1","status":"pending"}`))
+			_, _ = w.Write([]byte(`{"job_id":"j1","status":"pending"}`))
 		case 2:
-			w.Write([]byte(`{"job_id":"j1","status":"running"}`))
+			_, _ = w.Write([]byte(`{"job_id":"j1","status":"running"}`))
 		default:
-			w.Write([]byte(`{"job_id":"j1","status":"completed","duration_seconds":2.5,"data":{"rows_affected":42}}`))
+			_, _ = w.Write([]byte(`{"job_id":"j1","status":"completed","duration_seconds":2.5,"data":{"rows_affected":42}}`))
 		}
 	})
 	c := mustClient(t, srv.URL, "nbt_k.v")
@@ -68,10 +68,10 @@ func TestWaitForJobReportsProgressOnStatusChangeOnly(t *testing.T) {
 	var calls atomic.Int32
 	srv := testutil.NewServer(t, func(w http.ResponseWriter, r *http.Request) {
 		if calls.Add(1) < 4 {
-			w.Write([]byte(`{"job_id":"j1","status":"running"}`))
+			_, _ = w.Write([]byte(`{"job_id":"j1","status":"running"}`))
 			return
 		}
-		w.Write([]byte(`{"job_id":"j1","status":"completed"}`))
+		_, _ = w.Write([]byte(`{"job_id":"j1","status":"completed"}`))
 	})
 	c := mustClient(t, srv.URL, "nbt_k.v")
 
@@ -105,17 +105,19 @@ func TestWaitForJobProgressResultOnlyOnTerminalEvent(t *testing.T) {
 			srv := testutil.NewServer(t, func(w http.ResponseWriter, r *http.Request) {
 				switch calls.Add(1) {
 				case 1:
-					w.Write([]byte(`{"job_id":"j1","status":"pending"}`))
+					_, _ = w.Write([]byte(`{"job_id":"j1","status":"pending"}`))
 				case 2:
-					w.Write([]byte(`{"job_id":"j1","status":"running"}`))
+					_, _ = w.Write([]byte(`{"job_id":"j1","status":"running"}`))
 				default:
-					fmt.Fprintf(w, `{"job_id":"j1","status":%q}`, terminal)
+					_, _ = fmt.Fprintf(w, `{"job_id":"j1","status":%q}`, terminal)
 				}
 			})
 			c := mustClient(t, srv.URL, "nbt_k.v")
 
 			var events []Progress
-			c.WaitForJob(context.Background(), "j1",
+			// The error is not the subject: the errored and failed cases end
+			// in a *JobFailedError by design, and only the events are checked.
+			_, _ = c.WaitForJob(context.Background(), "j1",
 				WithPollInterval(time.Millisecond),
 				WithProgress(func(p Progress) { events = append(events, p) }),
 			)
@@ -184,7 +186,7 @@ func TestWaitForJobTerminalErrorStatuses(t *testing.T) {
 func waitForJobFailure(t *testing.T, body string) *JobFailedError {
 	t.Helper()
 	srv := testutil.NewServer(t, func(w http.ResponseWriter, r *http.Request) {
-		w.Write([]byte(body))
+		_, _ = w.Write([]byte(body))
 	})
 	c := mustClient(t, srv.URL, "nbt_k.v")
 
@@ -209,11 +211,11 @@ func TestWaitForJobPropagatesAMidPollServerError(t *testing.T) {
 	var calls atomic.Int32
 	srv := testutil.NewServer(t, func(w http.ResponseWriter, r *http.Request) {
 		if calls.Add(1) < 3 {
-			w.Write([]byte(`{"job_id":"j1","status":"running"}`))
+			_, _ = w.Write([]byte(`{"job_id":"j1","status":"running"}`))
 			return
 		}
 		w.WriteHeader(http.StatusInternalServerError)
-		w.Write([]byte(`{"detail":"database is on fire"}`))
+		_, _ = w.Write([]byte(`{"detail":"database is on fire"}`))
 	})
 	c := mustClient(t, srv.URL, "nbt_k.v")
 
@@ -246,7 +248,7 @@ func TestWaitForJobPropagatesAMidPollServerError(t *testing.T) {
 func TestWaitForJobRespectsPollTimeout(t *testing.T) {
 	t.Parallel()
 	srv := testutil.NewServer(t, func(w http.ResponseWriter, r *http.Request) {
-		w.Write([]byte(`{"job_id":"j1","status":"running"}`))
+		_, _ = w.Write([]byte(`{"job_id":"j1","status":"running"}`))
 	})
 	c := mustClient(t, srv.URL, "nbt_k.v")
 
@@ -307,7 +309,7 @@ func TestWaitForJobPollTimeoutBoundsAHungStatusRead(t *testing.T) {
 func TestWaitForJobRespectsContextCancellation(t *testing.T) {
 	t.Parallel()
 	srv := testutil.NewServer(t, func(w http.ResponseWriter, r *http.Request) {
-		w.Write([]byte(`{"job_id":"j1","status":"running"}`))
+		_, _ = w.Write([]byte(`{"job_id":"j1","status":"running"}`))
 	})
 	c := mustClient(t, srv.URL, "nbt_k.v")
 
@@ -370,7 +372,7 @@ func TestWaitForJobPollsThroughTransientFailures(t *testing.T) {
 					w.WriteHeader(code)
 					return
 				}
-				w.Write([]byte(`{"job_id":"j1","status":"completed"}`))
+				_, _ = w.Write([]byte(`{"job_id":"j1","status":"completed"}`))
 			})
 			c := mustClient(t, srv.URL, "nbt_k.v")
 
@@ -434,9 +436,9 @@ func TestWaitForJobFailureGraceIsConsecutive(t *testing.T) {
 			time.Sleep(failDelay)
 			w.WriteHeader(http.StatusServiceUnavailable)
 		case 3:
-			w.Write([]byte(`{"job_id":"j1","status":"running"}`))
+			_, _ = w.Write([]byte(`{"job_id":"j1","status":"running"}`))
 		default:
-			w.Write([]byte(`{"job_id":"j1","status":"completed"}`))
+			_, _ = w.Write([]byte(`{"job_id":"j1","status":"completed"}`))
 		}
 	})
 	c := mustClient(t, srv.URL, "nbt_k.v")
@@ -516,7 +518,7 @@ func TestWaitForJobFailsFastOnPermanentStatusErrors(t *testing.T) {
 		{
 			name: "undecodable_body",
 			handle: func(w http.ResponseWriter, r *http.Request) {
-				w.Write([]byte(`not json`))
+				_, _ = w.Write([]byte(`not json`))
 			},
 			assert: func(t *testing.T, err error) {
 				var ve *ValidationError
