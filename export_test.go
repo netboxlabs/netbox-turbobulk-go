@@ -657,18 +657,28 @@ func TestResolveLocation(t *testing.T) {
 	t.Parallel()
 	const req = "https://netbox.example.com/api/plugins/turbobulk/jobs/1/download/"
 	cases := []struct{ name, location, want string }{
-		{"absolute location is used as given",
-			"https://s3.example.com/b/f.gz?sig=abc", "https://s3.example.com/b/f.gz?sig=abc"},
-		{"root-relative resolves against the request host",
-			"/internal/f.gz", "https://netbox.example.com/internal/f.gz"},
+		{
+			"absolute location is used as given",
+			"https://s3.example.com/b/f.gz?sig=abc", "https://s3.example.com/b/f.gz?sig=abc",
+		},
+		{
+			"root-relative resolves against the request host",
+			"/internal/f.gz", "https://netbox.example.com/internal/f.gz",
+		},
 		// The request path ends in a slash, so RFC 3986 §5.3 merges into that
 		// directory rather than replacing the last segment.
-		{"path-relative resolves inside the request directory",
-			"f.gz", "https://netbox.example.com/api/plugins/turbobulk/jobs/1/download/f.gz"},
-		{"protocol-relative keeps the scheme",
-			"//s3.example.com/b/f.gz", "https://s3.example.com/b/f.gz"},
-		{"an unparseable location is returned unchanged, to fail at the request",
-			"https://\x7f/f.gz", "https://\x7f/f.gz"},
+		{
+			"path-relative resolves inside the request directory",
+			"f.gz", "https://netbox.example.com/api/plugins/turbobulk/jobs/1/download/f.gz",
+		},
+		{
+			"protocol-relative keeps the scheme",
+			"//s3.example.com/b/f.gz", "https://s3.example.com/b/f.gz",
+		},
+		{
+			"an unparseable location is returned unchanged, to fail at the request",
+			"https://\x7f/f.gz", "https://\x7f/f.gz",
+		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

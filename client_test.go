@@ -534,33 +534,49 @@ func TestAPIPathEscapesSegments(t *testing.T) {
 	}{
 		{"no segments", nil, "https://nb.example.com/api/plugins/turbobulk/"},
 		{"literal", []string{"models"}, "https://nb.example.com/api/plugins/turbobulk/models/"},
-		{"ordinary values pass through unchanged",
+		{
+			"ordinary values pass through unchanged",
 			[]string{"jobs", "abc-123"},
-			"https://nb.example.com/api/plugins/turbobulk/jobs/abc-123/"},
-		{"a dotted model name needs no escaping",
+			"https://nb.example.com/api/plugins/turbobulk/jobs/abc-123/",
+		},
+		{
+			"a dotted model name needs no escaping",
 			[]string{"models", "dcim.device"},
-			"https://nb.example.com/api/plugins/turbobulk/models/dcim.device/"},
-		{"trailing segment after a value",
+			"https://nb.example.com/api/plugins/turbobulk/models/dcim.device/",
+		},
+		{
+			"trailing segment after a value",
 			[]string{"jobs", "abc-123", "download"},
-			"https://nb.example.com/api/plugins/turbobulk/jobs/abc-123/download/"},
+			"https://nb.example.com/api/plugins/turbobulk/jobs/abc-123/download/",
+		},
 
 		// The cases that motivate the escaping. Each of these used to change
 		// the request target.
-		{"path traversal is neutralized",
+		{
+			"path traversal is neutralized",
 			[]string{"jobs", "../../../api/dcim/sites"},
-			"https://nb.example.com/api/plugins/turbobulk/jobs/..%2F..%2F..%2Fapi%2Fdcim%2Fsites/"},
-		{"a query string cannot be injected",
+			"https://nb.example.com/api/plugins/turbobulk/jobs/..%2F..%2F..%2Fapi%2Fdcim%2Fsites/",
+		},
+		{
+			"a query string cannot be injected",
 			[]string{"models", "dcim.site?x=1"},
-			"https://nb.example.com/api/plugins/turbobulk/models/dcim.site%3Fx=1/"},
-		{"a fragment cannot be injected",
+			"https://nb.example.com/api/plugins/turbobulk/models/dcim.site%3Fx=1/",
+		},
+		{
+			"a fragment cannot be injected",
 			[]string{"jobs", "abc#frag"},
-			"https://nb.example.com/api/plugins/turbobulk/jobs/abc%23frag/"},
-		{"an embedded slash cannot add a segment",
+			"https://nb.example.com/api/plugins/turbobulk/jobs/abc%23frag/",
+		},
+		{
+			"an embedded slash cannot add a segment",
 			[]string{"models", "dcim/device"},
-			"https://nb.example.com/api/plugins/turbobulk/models/dcim%2Fdevice/"},
-		{"an already-escaped value is not decoded",
+			"https://nb.example.com/api/plugins/turbobulk/models/dcim%2Fdevice/",
+		},
+		{
+			"an already-escaped value is not decoded",
 			[]string{"jobs", "..%2f.."},
-			"https://nb.example.com/api/plugins/turbobulk/jobs/..%252f../"},
+			"https://nb.example.com/api/plugins/turbobulk/jobs/..%252f../",
+		},
 	}
 
 	for _, tc := range cases {

@@ -366,16 +366,26 @@ func TestContentTypeIDRejectsMismatchedResponse(t *testing.T) {
 		name string
 		body string
 	}{
-		{"filters ignored, unfiltered page returned",
-			`{"count": 3, "results": [{"id": 1, "app_label": "admin", "model": "logentry"}, {"id": 2, "app_label": "auth", "model": "group"}, {"id": 42, "app_label": "dcim", "model": "interface"}]}`},
-		{"more than one result, first one matches",
-			`{"count": 2, "results": [{"id": 42, "app_label": "dcim", "model": "interface"}, {"id": 7, "app_label": "dcim", "model": "site"}]}`},
-		{"single result with wrong app_label",
-			`{"count": 1, "results": [{"id": 1, "app_label": "admin", "model": "interface"}]}`},
-		{"single result with wrong model",
-			`{"count": 1, "results": [{"id": 1, "app_label": "dcim", "model": "logentry"}]}`},
-		{"single result missing app_label and model",
-			`{"count": 1, "results": [{"id": 42}]}`},
+		{
+			"filters ignored, unfiltered page returned",
+			`{"count": 3, "results": [{"id": 1, "app_label": "admin", "model": "logentry"}, {"id": 2, "app_label": "auth", "model": "group"}, {"id": 42, "app_label": "dcim", "model": "interface"}]}`,
+		},
+		{
+			"more than one result, first one matches",
+			`{"count": 2, "results": [{"id": 42, "app_label": "dcim", "model": "interface"}, {"id": 7, "app_label": "dcim", "model": "site"}]}`,
+		},
+		{
+			"single result with wrong app_label",
+			`{"count": 1, "results": [{"id": 1, "app_label": "admin", "model": "interface"}]}`,
+		},
+		{
+			"single result with wrong model",
+			`{"count": 1, "results": [{"id": 1, "app_label": "dcim", "model": "logentry"}]}`,
+		},
+		{
+			"single result missing app_label and model",
+			`{"count": 1, "results": [{"id": 42}]}`,
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
