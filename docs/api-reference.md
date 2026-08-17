@@ -399,7 +399,7 @@ Downloads a cached export file.
 - For cloud storage: Returns presigned URL
 - For local storage: Streams file content
 
-The Go client follows this redirect itself and strips the Authorization header before the second request, since a presigned cloud-storage URL rejects requests carrying it.
+The Go client follows the redirect itself rather than letting `net/http` do it, and decides per request whether to send the Authorization header based on the host the URL names: NetBox gets the token, a cloud-storage host does not, since a presigned URL rejects requests carrying it. That covers both shapes of this response — a 302 to storage and a body containing the presigned URL directly.
 
 ## Job Status Endpoint
 

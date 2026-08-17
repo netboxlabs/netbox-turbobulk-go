@@ -67,11 +67,12 @@ c, err := turbobulk.New(
 ```
 
 > **Note on `WithInsecureSkipVerify`:** the relaxed setting is not confined to
-> your NetBox host. Export downloads redirect to presigned cloud-storage URLs,
-> and that second request reuses the same transport, so certificate
+> your NetBox host. Export downloads can be served from presigned cloud-storage
+> URLs, and those requests reuse the same transport, so certificate
 > verification is disabled for the storage provider too — a host you did not
 > configure and may not control. This matches the Python client's behavior, but
-> it is worth knowing before enabling the option outside a lab.
+> it is worth knowing before enabling the option outside a lab. Note that the
+> API token is never sent to such a host; only the TLS setting carries over.
 
 ## Methods
 
@@ -568,7 +569,7 @@ var ErrTurboBulk = errors.New("turbobulk: client error")
 | `*ConnectionError` | A transport-level failure | `Op`, `Err error` (unwraps further, so `errors.Is(err, context.DeadlineExceeded)` works through it) |
 | `*HTTPError` | Any other non-2xx response, including **every** failure from a presigned cloud-storage download | `StatusCode`, `Status`, `Body []byte` |
 
-A 401 or 403 is only an `*AuthError` when it came from NetBox. The second leg of an export download goes to a presigned cloud-storage URL with the Authorization header deliberately stripped, so a 403 from there means the URL expired or the provider rejected the signature — nothing to do with your token, which was never sent. Those arrive as `*HTTPError` carrying the provider's own explanation:
+A 401 or 403 is only an `*AuthError` when it came from NetBox. An export download whose URL names a cloud-storage host is sent without the Authorization header — the credential is decided by the host, so this holds whether NetBox redirected there or handed back the presigned URL directly. A 403 from storage therefore means the URL expired or the provider rejected the signature, nothing to do with your token, which was never sent. Those arrive as `*HTTPError` carrying the provider's own explanation:
 
 ```
 turbobulk: HTTP 403 Forbidden: <?xml version="1.0"?> <Error><Code>AccessDenied</Code> <Message>Request has expired</Message> </Error>

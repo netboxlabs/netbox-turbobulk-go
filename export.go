@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"strings"
 )
@@ -169,31 +170,26 @@ func stringField(raw map[string]json.RawMessage, key string) string {
 
 // downloadExportFile fetches an export to disk and returns the path written.
 //
-// Redirects are followed manually: cloud storage answers with a 3xx to a
-// presigned URL that rejects requests carrying an Authorization header, so the
-// second request is built from scratch — bypassing newRequest, which always
-// sets one — and sent with a bare *http.Client rather than c.httpClient. That
-// bare client still reuses c.httpClient.Transport, so WithInsecureSkipVerify
-// reaches the storage provider as well as the NetBox host; see its doc comment.
-// The body is streamed to disk rather than buffered in memory, since exports
-// can be arbitrarily large.
+// An export file may live on the NetBox host or in cloud storage, and the two
+// need opposite treatment: NetBox requires the token, while a presigned storage
+// URL rejects requests that carry an Authorization header, and a 401 or 403 from
+// storage is about the URL rather than the credential. Which one applies is
+// decided per request by getDownload, from the host the URL names.
+//
+// Redirects are followed manually rather than by http.Client, because the
+// credential decision has to be retaken for the target: NetBox 3xx-ing to
+// storage is the common case, and the client's own redirect policy would carry
+// the Authorization header across. The body is streamed to disk rather than
+// buffered in memory, since exports can be arbitrarily large.
 func (c *Client) downloadExportFile(ctx context.Context, rawURL, outputPath string, format Format) (string, error) {
 	if strings.HasPrefix(rawURL, "/") {
 		rawURL = c.BaseURL + rawURL
 	}
 
-	req, err := c.newRequest(ctx, http.MethodGet, rawURL, nil)
+	resp, authenticated, err := c.getDownload(ctx, rawURL)
 	if err != nil {
 		return "", err
 	}
-	resp, err := c.do(req, "download "+rawURL)
-	if err != nil {
-		return "", err
-	}
-
-	// Tracks which host answered, because the two need different error mapping:
-	// only the NetBox leg carries the token a 401/403 could be about.
-	presigned := false
 
 	if isRedirect(resp.StatusCode) {
 		location := resp.Header.Get("Location")
@@ -201,22 +197,10 @@ func (c *Client) downloadExportFile(ctx context.Context, rawURL, outputPath stri
 		if location == "" {
 			return "", &HTTPError{StatusCode: resp.StatusCode, Status: resp.Status}
 		}
-
-		bare, err := http.NewRequestWithContext(ctx, http.MethodGet, location, nil)
+		resp, authenticated, err = c.getDownload(ctx, resolveLocation(rawURL, location))
 		if err != nil {
-			return "", &ConnectionError{Op: "build presigned request", Err: err}
+			return "", err
 		}
-		// Deliberately built without c.newRequest and sent without
-		// c.httpClient: no Authorization header must reach a presigned
-		// cloud-storage URL, which would otherwise reject the request. The
-		// transport (TLS config, proxy) is still reused so the download
-		// behaves consistently with the rest of the client; only the
-		// credential and the client-level redirect policy are dropped.
-		resp, err = (&http.Client{Transport: c.httpClient.Transport}).Do(bare)
-		if err != nil {
-			return "", &ConnectionError{Op: "download from presigned URL", Err: err}
-		}
-		presigned = true
 	}
 	defer resp.Body.Close()
 
@@ -225,7 +209,7 @@ func (c *Client) downloadExportFile(ctx context.Context, rawURL, outputPath stri
 	// checkResponse would report it as *AuthError with the token-format hint,
 	// pointing at a credential that had nothing to do with the failure.
 	check := c.checkResponse
-	if presigned {
+	if !authenticated {
 		check = checkUnauthenticatedResponse
 	}
 	if err := check(resp); err != nil {
@@ -256,6 +240,81 @@ func (c *Client) downloadExportFile(ctx context.Context, rawURL, outputPath stri
 		return "", &ConnectionError{Op: "write " + dest, Err: err}
 	}
 	return dest, nil
+}
+
+// getDownload issues a GET for an export file and reports whether it attached
+// the NetBox credential, which it does only when rawURL names the NetBox host.
+//
+// The host is the only thing that can decide this. Following a redirect is not a
+// reliable signal — NetBox can put a presigned URL directly in download_url or
+// data.file_url, with no 3xx involved — and using it as one both sent the token
+// to a third party and misreported that host's 401s and 403s as *AuthError.
+//
+// A URL that will not parse is treated as third-party, because the failure that
+// matters is leaking the credential, not omitting it: an omitted token produces a
+// 403 the caller can read, while a leaked one cannot be recalled.
+func (c *Client) getDownload(ctx context.Context, rawURL string) (*http.Response, bool, error) {
+	if !c.isNetBoxHost(rawURL) {
+		// Deliberately built without c.newRequest and sent without
+		// c.httpClient: no Authorization header must reach a presigned
+		// cloud-storage URL, which would otherwise reject the request. The
+		// transport (TLS config, proxy) is still reused so the download behaves
+		// consistently with the rest of the client, which is why
+		// WithInsecureSkipVerify reaches the storage provider too; see its doc
+		// comment. Only the credential and the redirect policy are dropped.
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
+		if err != nil {
+			return nil, false, &ConnectionError{Op: "build presigned request", Err: err}
+		}
+		resp, err := (&http.Client{Transport: c.httpClient.Transport}).Do(req)
+		if err != nil {
+			return nil, false, &ConnectionError{Op: "download from presigned URL", Err: err}
+		}
+		return resp, false, nil
+	}
+
+	req, err := c.newRequest(ctx, http.MethodGet, rawURL, nil)
+	if err != nil {
+		return nil, true, err
+	}
+	resp, err := c.do(req, "download "+rawURL)
+	if err != nil {
+		return nil, true, err
+	}
+	return resp, true, nil
+}
+
+// isNetBoxHost reports whether rawURL names the same host as BaseURL. Host
+// comparison is case-insensitive because host names are ($GOROOT/src/net/url
+// leaves case as written, and RFC 3986 §3.2.2 makes the host case-insensitive);
+// it includes the port, since a different port is a different origin.
+func (c *Client) isNetBoxHost(rawURL string) bool {
+	u, err := url.Parse(rawURL)
+	if err != nil {
+		return false
+	}
+	base, err := url.Parse(c.BaseURL)
+	if err != nil {
+		return false
+	}
+	return u.Host != "" && strings.EqualFold(u.Host, base.Host)
+}
+
+// resolveLocation interprets a redirect's Location relative to the URL that
+// issued it, which is what http.Client does for the redirects it follows itself:
+// `u, err := req.URL.Parse(loc)` at $GOROOT/src/net/http/client.go:650 (go1.26.5).
+// A relative Location is legal — RFC 9110 §10.2.2 — and without this it would name
+// no host, so it could neither be classified nor requested.
+func resolveLocation(requestURL, location string) string {
+	base, err := url.Parse(requestURL)
+	if err != nil {
+		return location
+	}
+	u, err := base.Parse(location)
+	if err != nil {
+		return location
+	}
+	return u.String()
 }
 
 // isRedirect reports whether code is an HTTP redirect status.

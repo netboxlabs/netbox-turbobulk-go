@@ -263,12 +263,13 @@ func WithHTTPClient(h *http.Client) ClientOption {
 // equivalent of the Python client's verify_ssl=False and should be used only
 // against instances with self-signed certificates.
 //
-// The relaxed setting is not confined to the NetBox host. Export downloads
-// redirect to presigned cloud-storage URLs, and that second request reuses the
-// same transport, so certificate verification is disabled for the storage
-// provider as well — a host you did not configure and may not control. This
-// matches the Python client, which passed verify_ssl to the presigned request
-// too, but it is worth knowing before enabling the option outside a lab.
+// The relaxed setting is not confined to the NetBox host. Export downloads can be
+// served from presigned cloud-storage URLs, and those requests reuse the same
+// transport, so certificate verification is disabled for the storage provider as
+// well — a host you did not configure and may not control. This matches the Python
+// client, which passed verify_ssl to the presigned request too, but it is worth
+// knowing before enabling the option outside a lab. The API token is never sent to
+// such a host (see Client.getDownload); only the TLS setting carries over.
 //
 // The option works on a copy of the client's *http.Transport, or of
 // http.DefaultTransport when the client has none. When that transport is some

@@ -419,31 +419,60 @@ func TestDownloadFollowsRedirectWithoutAuthHeader(t *testing.T) {
 	}
 }
 
-// TestDownloadPresignedRejectionIsNotAnAuthError checks that a storage
-// provider's 403 on the presigned URL is not diagnosed as a NetBox token
-// problem. The NetBox token never reaches that URL, so no token change can fix
-// it, and the provider's own error code must survive for the caller to read.
-func TestDownloadPresignedRejectionIsNotAnAuthError(t *testing.T) {
-	const s3Body = `<?xml version="1.0" encoding="UTF-8"?>` +
-		`<Error><Code>SignatureDoesNotMatch</Code><Message>Request has expired</Message></Error>`
+// The three tests below cover the leg the first version of this fix missed. A
+// redirect is not the only way a download reaches cloud storage: NetBox can put
+// the presigned URL straight in download_url or data.file_url, and then there is
+// no 3xx to notice. Deciding "is this NetBox or is this storage?" from how the
+// URL was arrived at rather than from which host it names left that path sending
+// the token to a third party and misreporting its 403s.
+func TestDirectStorageDownloadSendsNoToken(t *testing.T) {
+	t.Parallel()
+	var gotAuth string
+	var hit bool
 	storage := testutil.NewServer(t, func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/xml")
-		w.WriteHeader(http.StatusForbidden)
-		w.Write([]byte(s3Body))
+		hit = true
+		gotAuth = r.Header.Get("Authorization")
+		w.Write([]byte("real file data"))
 	})
-	srv := testutil.NewServer(t, func(w http.ResponseWriter, r *http.Request) {
-		http.Redirect(w, r, storage.URL+"/bucket/file.jsonl.gz?sig=abc", http.StatusFound)
-	})
-	// A legacy (non-nbt_) token is the case that used to attach the v2 hint.
-	c := mustClient(t, srv.URL, "0123456789abcdef0123456789abcdef01234567")
+	c := mustClient(t, "http://netbox.example.invalid", "nbt_k.v")
 
 	out := filepath.Join(t.TempDir(), "d.jsonl.gz")
+	got, err := c.downloadExportFile(context.Background(),
+		storage.URL+"/bucket/f.jsonl.gz?sig=abc", out, FormatJSONL)
+	if err != nil {
+		t.Fatalf("downloadExportFile: %v", err)
+	}
+
+	if !hit {
+		t.Fatal("storage host was never contacted")
+	}
+	if gotAuth != "" {
+		t.Errorf("storage host received Authorization=%q, want none", gotAuth)
+	}
+	data, _ := os.ReadFile(got)
+	if string(data) != "real file data" {
+		t.Errorf("content = %q, want the storage body", data)
+	}
+}
+
+func TestDirectStorageFailureIsNotAnAuthError(t *testing.T) {
+	t.Parallel()
+	storage := testutil.NewServer(t, func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusForbidden)
+		w.Write([]byte(`<Error><Code>SignatureDoesNotMatch</Code>` +
+			`<Message>Request has expired</Message></Error>`))
+	})
+	c := mustClient(t, "http://netbox.example.invalid", "legacy-format-token-value")
+
 	_, err := c.downloadExportFile(context.Background(),
-		c.apiBase()+"/jobs/123/download/", out, "jsonl")
+		storage.URL+"/bucket/f.jsonl.gz?sig=abc", filepath.Join(t.TempDir(), "o.gz"), FormatJSONL)
+	if err == nil {
+		t.Fatal("downloadExportFile succeeded against a failing storage host")
+	}
 
 	var authErr *AuthError
 	if errors.As(err, &authErr) {
-		t.Fatalf("presigned 403 became an *AuthError: %v", err)
+		t.Errorf("a direct storage 403 became *AuthError: %v", err)
 	}
 	var httpErr *HTTPError
 	if !errors.As(err, &httpErr) {
@@ -452,29 +481,201 @@ func TestDownloadPresignedRejectionIsNotAnAuthError(t *testing.T) {
 	if httpErr.StatusCode != http.StatusForbidden {
 		t.Errorf("StatusCode = %d, want 403", httpErr.StatusCode)
 	}
-	if !strings.Contains(string(httpErr.Body), "SignatureDoesNotMatch") {
-		t.Errorf("Body = %q, want the provider's error code", httpErr.Body)
-	}
 	if strings.Contains(err.Error(), "nbt_") {
-		t.Errorf("error = %q, should not carry the NetBox token hint", err)
+		t.Errorf("error = %q, must not advise about a token it never sent", err)
 	}
 }
 
-// TestDownloadNetBox403IsStillAnAuthError guards the other side: a 403 from
-// NetBox itself, before any redirect, is still a token problem.
-func TestDownloadNetBox403IsStillAnAuthError(t *testing.T) {
+// The end-to-end path, since the two tests above call downloadExportFile
+// directly: a completed job whose data.file_url names a storage host must not
+// leak the token when Export follows it.
+func TestExportToAThirdPartyFileURLSendsNoToken(t *testing.T) {
+	t.Parallel()
+	var gotAuth string
+	storage := testutil.NewServer(t, func(w http.ResponseWriter, r *http.Request) {
+		gotAuth = r.Header.Get("Authorization")
+		w.Write([]byte("x"))
+	})
 	srv := testutil.NewServer(t, func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusForbidden)
-		w.Write([]byte(`{"detail":"Invalid token"}`))
+		if r.URL.Path == "/api/plugins/turbobulk/export/" {
+			w.WriteHeader(http.StatusAccepted)
+			w.Write([]byte(`{"job_id":"j1","status":"pending"}`))
+			return
+		}
+		w.Write([]byte(`{"job_id":"j1","status":"completed","data":{"file_url":"` +
+			storage.URL + `/bucket/f.jsonl.gz?sig=abc"}}`))
 	})
 	c := mustClient(t, srv.URL, "nbt_k.v")
 
-	out := filepath.Join(t.TempDir(), "d.jsonl.gz")
+	out := filepath.Join(t.TempDir(), "e.jsonl.gz")
+	if _, err := c.Export(context.Background(), "dcim.device",
+		WithOutputPath(out), WithPollInterval(time.Millisecond)); err != nil {
+		t.Fatalf("Export: %v", err)
+	}
+	if gotAuth != "" {
+		t.Errorf("storage host received Authorization=%q, want none", gotAuth)
+	}
+}
+
+// A redirect that stays on the NetBox host is not a presigned URL, so it keeps
+// the credential. The old code dropped the token for any redirect at all, which
+// meant a NetBox-internal 3xx — a reverse proxy normalising a path, say — turned
+// the follow-up request into an unauthenticated one and answered 403.
+func TestSameHostRedirectKeepsTheToken(t *testing.T) {
+	t.Parallel()
+	var downloadAuth string
+	srv := testutil.NewServer(t, func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/download/") {
+			http.Redirect(w, r, "/internal/file.jsonl.gz", http.StatusFound)
+			return
+		}
+		downloadAuth = r.Header.Get("Authorization")
+		w.Write([]byte("x"))
+	})
+	c := mustClient(t, srv.URL, "nbt_k.v")
+
+	if _, err := c.downloadExportFile(context.Background(),
+		c.apiPath("jobs", "123", "download"),
+		filepath.Join(t.TempDir(), "d.gz"), FormatJSONL); err != nil {
+		t.Fatalf("downloadExportFile: %v", err)
+	}
+	if downloadAuth == "" {
+		t.Error("same-host redirect target received no Authorization header, want the token")
+	}
+}
+
+// The guard against over-correcting: an absolute URL naming the NetBox host is
+// still the authenticated leg, even though it arrived the same way a storage URL
+// would. TestNetBoxDownloadFailureIsStillAnAuthError covers the relative form.
+func TestAbsoluteNetBoxDownloadURLStillCarriesTheToken(t *testing.T) {
+	t.Parallel()
+	var gotAuth string
+	srv := testutil.NewServer(t, func(w http.ResponseWriter, r *http.Request) {
+		gotAuth = r.Header.Get("Authorization")
+		w.Write([]byte("x"))
+	})
+	c := mustClient(t, srv.URL, "nbt_k.v")
+
+	if _, err := c.downloadExportFile(context.Background(),
+		srv.URL+"/api/plugins/turbobulk/jobs/123/download/",
+		filepath.Join(t.TempDir(), "d.gz"), FormatJSONL); err != nil {
+		t.Fatalf("downloadExportFile: %v", err)
+	}
+	if gotAuth == "" {
+		t.Error("NetBox host received no Authorization header, want the token")
+	}
+}
+
+// isNetBoxHost is the whole of the credential decision, so its edges are pinned
+// directly rather than only through a server. Every "false" row is a row where
+// the token is withheld: that is the safe direction, because an omitted token
+// produces a readable 403 while a leaked one cannot be recalled.
+func TestIsNetBoxHostDecidesTheCredential(t *testing.T) {
+	t.Parallel()
+	const base = "https://netbox.example.com:8443"
+	cases := []struct {
+		name string
+		url  string
+		want bool
+	}{
+		{"same host and port", base + "/api/plugins/turbobulk/jobs/1/download/", true},
+		{"host case differs", "https://NetBox.Example.COM:8443/x", true},
+		{"scheme differs but host does not", "http://netbox.example.com:8443/x", true},
+		{"different host", "https://s3.amazonaws.com/bucket/f.gz?sig=abc", false},
+		{"different port is a different origin", "https://netbox.example.com:9999/x", false},
+		{"subdomain is not the host", "https://evil.netbox.example.com/x", false},
+		{"host is a suffix of the base host", "https://example.com:8443/x", false},
+		{"no host at all", "jobs/1/download/", false},
+		{"unparseable", "https://netbox.example.com:8443/\x7f", false},
+		{"empty", "", false},
+	}
+	c := mustClient(t, base, "nbt_k.v")
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := c.isNetBoxHost(tc.url); got != tc.want {
+				t.Errorf("isNetBoxHost(%q) = %v, want %v", tc.url, got, tc.want)
+			}
+		})
+	}
+}
+
+// New accepts any non-empty BaseURL without checking that it parses, so a
+// misconfigured client can have no host of its own. Two empty hosts must not
+// compare equal and hand the token to whatever the URL turns out to name.
+func TestHostlessBaseURLNeverMatches(t *testing.T) {
+	t.Parallel()
+	c := mustClient(t, "not-a-url", "nbt_k.v")
+	for _, rawURL := range []string{"jobs/1/download/", "", "not-a-url/x"} {
+		if c.isNetBoxHost(rawURL) {
+			t.Errorf("isNetBoxHost(%q) = true for a hostless BaseURL, want false", rawURL)
+		}
+	}
+}
+
+// The other half of the same fail-safe: if the configured BaseURL itself will not
+// parse, there is no host to compare against, so nothing may be treated as NetBox.
+func TestUnparseableBaseURLNeverMatches(t *testing.T) {
+	t.Parallel()
+	c := mustClient(t, "http://\x7f.example.com", "nbt_k.v")
+	for _, rawURL := range []string{
+		"https://s3.example.com/bucket/f.gz",
+		"http://\x7f.example.com/api/plugins/turbobulk/jobs/1/download/",
+	} {
+		if c.isNetBoxHost(rawURL) {
+			t.Errorf("isNetBoxHost(%q) = true for an unparseable BaseURL, want false", rawURL)
+		}
+	}
+}
+
+// A storage host that cannot be reached is a transport failure, and must be
+// labelled as the storage leg rather than as a NetBox request.
+func TestUnreachableStorageHostIsAConnectionError(t *testing.T) {
+	t.Parallel()
+	// A listener opened and immediately closed yields an address nothing serves.
+	dead := testutil.NewServer(t, func(w http.ResponseWriter, r *http.Request) {})
+	deadURL := dead.URL
+	dead.Close()
+
+	c := mustClient(t, "http://netbox.example.invalid", "nbt_k.v")
 	_, err := c.downloadExportFile(context.Background(),
-		c.apiBase()+"/jobs/123/download/", out, "jsonl")
+		deadURL+"/bucket/f.gz?sig=abc", filepath.Join(t.TempDir(), "o.gz"), FormatJSONL)
+
+	var connErr *ConnectionError
+	if !errors.As(err, &connErr) {
+		t.Fatalf("error is %T, want *ConnectionError: %v", err, err)
+	}
+	if !strings.Contains(connErr.Op, "presigned") {
+		t.Errorf("Op = %q, want it to name the presigned leg", connErr.Op)
+	}
 	var authErr *AuthError
-	if !errors.As(err, &authErr) {
-		t.Fatalf("error is %T, want *AuthError: %v", err, err)
+	if errors.As(err, &authErr) {
+		t.Errorf("unreachable storage became *AuthError: %v", err)
+	}
+}
+
+func TestResolveLocation(t *testing.T) {
+	t.Parallel()
+	const req = "https://netbox.example.com/api/plugins/turbobulk/jobs/1/download/"
+	cases := []struct{ name, location, want string }{
+		{"absolute location is used as given",
+			"https://s3.example.com/b/f.gz?sig=abc", "https://s3.example.com/b/f.gz?sig=abc"},
+		{"root-relative resolves against the request host",
+			"/internal/f.gz", "https://netbox.example.com/internal/f.gz"},
+		// The request path ends in a slash, so RFC 3986 §5.3 merges into that
+		// directory rather than replacing the last segment.
+		{"path-relative resolves inside the request directory",
+			"f.gz", "https://netbox.example.com/api/plugins/turbobulk/jobs/1/download/f.gz"},
+		{"protocol-relative keeps the scheme",
+			"//s3.example.com/b/f.gz", "https://s3.example.com/b/f.gz"},
+		{"an unparseable location is returned unchanged, to fail at the request",
+			"https://\x7f/f.gz", "https://\x7f/f.gz"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := resolveLocation(req, tc.location); got != tc.want {
+				t.Errorf("resolveLocation(_, %q) = %q, want %q", tc.location, got, tc.want)
+			}
+		})
 	}
 }
 
@@ -575,5 +776,64 @@ func TestCheckExportCacheDoesNotDownload(t *testing.T) {
 	json.Unmarshal(srv.Last(t).Body, &body)
 	if body["check_cache_only"] != true {
 		t.Errorf("body[check_cache_only] = %v, want true", body["check_cache_only"])
+	}
+}
+
+// TestDownloadPresignedRejectionIsNotAnAuthError checks that a storage
+// provider's 403 on the presigned URL is not diagnosed as a NetBox token
+// problem. The NetBox token never reaches that URL, so no token change can fix
+// it, and the provider's own error code must survive for the caller to read.
+func TestDownloadPresignedRejectionIsNotAnAuthError(t *testing.T) {
+	const s3Body = `<?xml version="1.0" encoding="UTF-8"?>` +
+		`<Error><Code>SignatureDoesNotMatch</Code><Message>Request has expired</Message></Error>`
+	storage := testutil.NewServer(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/xml")
+		w.WriteHeader(http.StatusForbidden)
+		w.Write([]byte(s3Body))
+	})
+	srv := testutil.NewServer(t, func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, storage.URL+"/bucket/file.jsonl.gz?sig=abc", http.StatusFound)
+	})
+	// A legacy (non-nbt_) token is the case that used to attach the v2 hint.
+	c := mustClient(t, srv.URL, "0123456789abcdef0123456789abcdef01234567")
+
+	out := filepath.Join(t.TempDir(), "d.jsonl.gz")
+	_, err := c.downloadExportFile(context.Background(),
+		c.apiBase()+"/jobs/123/download/", out, "jsonl")
+
+	var authErr *AuthError
+	if errors.As(err, &authErr) {
+		t.Fatalf("presigned 403 became an *AuthError: %v", err)
+	}
+	var httpErr *HTTPError
+	if !errors.As(err, &httpErr) {
+		t.Fatalf("error is %T, want *HTTPError: %v", err, err)
+	}
+	if httpErr.StatusCode != http.StatusForbidden {
+		t.Errorf("StatusCode = %d, want 403", httpErr.StatusCode)
+	}
+	if !strings.Contains(string(httpErr.Body), "SignatureDoesNotMatch") {
+		t.Errorf("Body = %q, want the provider's error code", httpErr.Body)
+	}
+	if strings.Contains(err.Error(), "nbt_") {
+		t.Errorf("error = %q, should not carry the NetBox token hint", err)
+	}
+}
+
+// TestDownloadNetBox403IsStillAnAuthError guards the other side: a 403 from
+// NetBox itself, before any redirect, is still a token problem.
+func TestDownloadNetBox403IsStillAnAuthError(t *testing.T) {
+	srv := testutil.NewServer(t, func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusForbidden)
+		w.Write([]byte(`{"detail":"Invalid token"}`))
+	})
+	c := mustClient(t, srv.URL, "nbt_k.v")
+
+	out := filepath.Join(t.TempDir(), "d.jsonl.gz")
+	_, err := c.downloadExportFile(context.Background(),
+		c.apiBase()+"/jobs/123/download/", out, "jsonl")
+	var authErr *AuthError
+	if !errors.As(err, &authErr) {
+		t.Fatalf("error is %T, want *AuthError: %v", err, err)
 	}
 }

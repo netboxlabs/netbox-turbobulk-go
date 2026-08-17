@@ -137,8 +137,9 @@ func New(opts ...ClientOption) (*Client, error) {
 		tr.TLSClientConfig.InsecureSkipVerify = true
 		hc.Transport = tr
 	}
-	// Redirects are followed manually so the Authorization header can be
-	// stripped before hitting a presigned cloud-storage URL.
+	// Redirects are followed manually so that whether to send the Authorization
+	// header can be decided again for the target: http.Client would carry it
+	// across to a presigned cloud-storage URL. See Client.getDownload.
 	hc.CheckRedirect = func(*http.Request, []*http.Request) error {
 		return http.ErrUseLastResponse
 	}
@@ -350,13 +351,13 @@ func (c *Client) checkResponse(resp *http.Response) error {
 // checkUnauthenticatedResponse converts a non-2xx response into *HTTPError, and
 // never into *AuthError.
 //
-// It is for the second leg of an export download, which goes to a presigned
-// cloud-storage URL deliberately stripped of the Authorization header. A 401 or
-// 403 from there is about the presigned URL — expired, clock skew, a signature
-// the provider rejected — and has nothing to do with the NetBox token, which was
-// not sent. Running checkResponse on it would produce an *AuthError advising the
-// caller to check a credential that was not involved, and send them to the
-// token-format documentation for a problem fixed by re-exporting.
+// It is for an export download from a cloud-storage host, which Client.getDownload
+// sends without the Authorization header. A 401 or 403 from there is about the
+// presigned URL — expired, clock skew, a signature the provider rejected — and has
+// nothing to do with the NetBox token, which was not sent. Running checkResponse on
+// it would produce an *AuthError advising the caller to check a credential that was
+// not involved, and send them to the token-format documentation for a problem fixed
+// by re-exporting.
 func checkUnauthenticatedResponse(resp *http.Response) error {
 	if isSuccess(resp.StatusCode) {
 		return nil
