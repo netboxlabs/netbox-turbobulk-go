@@ -381,10 +381,14 @@ func TestClientStringRedactsToken(t *testing.T) {
 	const secret = "nbt_keyid.plaintextsecretvalue"
 	c := &Client{BaseURL: "https://nb.example.com", Token: secret}
 
-	// Every form a client plausibly reaches a log through.
+	// Every form a client plausibly reaches a log through. The %s row goes
+	// through the verb on purpose — that it routes to String is the thing under
+	// test, so calling String directly instead would test nothing. The row below
+	// already covers the direct call.
 	outputs := map[string]string{
-		"%v":         fmt.Sprintf("%v", c),
-		"%+v":        fmt.Sprintf("%+v", c),
+		"%v":  fmt.Sprintf("%v", c),
+		"%+v": fmt.Sprintf("%+v", c),
+		//lint:ignore S1025 the %s verb is the subject of this assertion, not a detour around String
 		"%s":         fmt.Sprintf("%s", c),
 		"fmt.Sprint": fmt.Sprint(c),
 		"String":     c.String(),
