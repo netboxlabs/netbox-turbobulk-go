@@ -19,7 +19,7 @@ Go client library for the TurboBulk NetBox plugin — high-performance bulk data
 ## Installation
 
 ```bash
-go get github.com/netboxlabs/turbobulk
+go get github.com/netboxlabs/netbox-turbobulk-go
 ```
 
 The library has no dependencies beyond the Go standard library. The examples are a
@@ -62,7 +62,7 @@ import (
 	"fmt"
 	"log"
 
-	"github.com/netboxlabs/turbobulk"
+	"github.com/netboxlabs/netbox-turbobulk-go"
 )
 
 func main() {

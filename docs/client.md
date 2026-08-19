@@ -7,13 +7,15 @@ TurboBulk provides high-performance bulk data operations for NetBox. Both JSONL 
 ## Installation
 
 ```bash
-go get github.com/netboxlabs/turbobulk
+go get github.com/netboxlabs/netbox-turbobulk-go
 ```
+
+The package is named `turbobulk`, so that is the identifier you reference after importing the module path above.
 
 ## Construction
 
 ```go
-import "github.com/netboxlabs/turbobulk"
+import "github.com/netboxlabs/netbox-turbobulk-go"
 
 func run() error {
 	c, err := turbobulk.New()

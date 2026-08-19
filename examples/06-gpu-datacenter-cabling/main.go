@@ -55,10 +55,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/netboxlabs/turbobulk"
-	"github.com/netboxlabs/turbobulk/examples/internal/parquetutil"
-	"github.com/netboxlabs/turbobulk/examples/internal/runner"
-	"github.com/netboxlabs/turbobulk/examples/internal/topology"
+	"github.com/netboxlabs/netbox-turbobulk-go"
+	"github.com/netboxlabs/netbox-turbobulk-go/examples/internal/parquetutil"
+	"github.com/netboxlabs/netbox-turbobulk-go/examples/internal/runner"
+	"github.com/netboxlabs/netbox-turbobulk-go/examples/internal/topology"
 )
 
 // validCommands are the six subcommands this tool accepts, matching the

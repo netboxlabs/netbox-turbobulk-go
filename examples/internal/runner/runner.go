@@ -12,7 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/netboxlabs/turbobulk"
+	"github.com/netboxlabs/netbox-turbobulk-go"
 )
 
 // Flags holds the command-line options common to the examples. An example that

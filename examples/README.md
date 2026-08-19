@@ -303,10 +303,10 @@ Shows:
 
 ### turbobulk.Client
 
-The client lives in the parent module, `github.com/netboxlabs/turbobulk`, and these examples import it the normal Go way:
+The client lives in the parent module, `github.com/netboxlabs/netbox-turbobulk-go`, and these examples import it the normal Go way:
 
 ```go
-import "github.com/netboxlabs/turbobulk"
+import "github.com/netboxlabs/netbox-turbobulk-go"
 
 c, err := turbobulk.New() // reads NETBOX_URL and NETBOX_TOKEN from the environment
 ```

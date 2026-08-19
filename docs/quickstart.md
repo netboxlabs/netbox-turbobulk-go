@@ -23,7 +23,7 @@ export NETBOX_URL="https://your-instance-name.cloud.netboxapp.com"
 export NETBOX_TOKEN="nbt_your-api-token"
 
 # Add the TurboBulk client to your module
-go get github.com/netboxlabs/turbobulk
+go get github.com/netboxlabs/netbox-turbobulk-go
 ```
 
 ## Step 3: Verify API Access
@@ -52,7 +52,7 @@ import (
 	"log"
 	"os"
 
-	"github.com/netboxlabs/turbobulk"
+	"github.com/netboxlabs/netbox-turbobulk-go"
 )
 
 func main() {

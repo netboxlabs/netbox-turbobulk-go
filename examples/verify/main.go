@@ -45,9 +45,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/netboxlabs/turbobulk"
-	"github.com/netboxlabs/turbobulk/examples/internal/jsonlutil"
-	"github.com/netboxlabs/turbobulk/examples/internal/runner"
+	"github.com/netboxlabs/netbox-turbobulk-go"
+	"github.com/netboxlabs/netbox-turbobulk-go/examples/internal/jsonlutil"
+	"github.com/netboxlabs/netbox-turbobulk-go/examples/internal/runner"
 )
 
 func main() {

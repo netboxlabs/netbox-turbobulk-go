@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/netboxlabs/turbobulk/internal/testutil"
+	"github.com/netboxlabs/netbox-turbobulk-go/internal/testutil"
 )
 
 func TestRESTGetNormalizesEndpointAndParams(t *testing.T) {

@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/netboxlabs/turbobulk/internal/testutil"
+	"github.com/netboxlabs/netbox-turbobulk-go/internal/testutil"
 )
 
 func TestNewWithExplicitArgs(t *testing.T) {

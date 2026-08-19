@@ -5,7 +5,7 @@ import (
 	"net/http"
 	"testing"
 
-	"github.com/netboxlabs/turbobulk/internal/testutil"
+	"github.com/netboxlabs/netbox-turbobulk-go/internal/testutil"
 )
 
 const siteSchemaJSON = `{

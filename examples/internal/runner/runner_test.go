@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/netboxlabs/turbobulk"
+	"github.com/netboxlabs/netbox-turbobulk-go"
 )
 
 func TestParseReadsFlags(t *testing.T) {

@@ -36,8 +36,8 @@ import (
 	"os"
 	"time"
 
-	"github.com/netboxlabs/turbobulk"
-	"github.com/netboxlabs/turbobulk/examples/internal/runner"
+	"github.com/netboxlabs/netbox-turbobulk-go"
+	"github.com/netboxlabs/netbox-turbobulk-go/examples/internal/runner"
 )
 
 func main() {

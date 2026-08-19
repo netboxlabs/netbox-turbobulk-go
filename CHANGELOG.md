@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- **Rewritten in Go.** The client is now a Go library, `github.com/netboxlabs/turbobulk`, replacing the Python `turbobulk-client` package. The server API is unchanged.
+- **Rewritten in Go.** The client is now a Go library, `github.com/netboxlabs/netbox-turbobulk-go`, replacing the Python `turbobulk-client` package. The server API is unchanged.
 - The API surface is idiomatic Go: functional options with compile-time restriction of which options apply to which call (e.g. `WithFilters` only compiles on `Export`), `context.Context` on every call, typed response structs with a `Raw` escape hatch for fields not yet modeled, and an `errors.Is`/`errors.As` hierarchy in place of exception classes.
 - `verbose=True` is replaced by a progress callback, `WithProgress`. `turbobulk.LogProgress(os.Stdout)` reproduces the Python client's printed output.
 - Parquet support moved to the examples module (`examples/internal/parquetutil`), so the library itself has zero dependencies beyond the Go standard library.
