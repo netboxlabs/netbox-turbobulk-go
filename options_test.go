@@ -158,6 +158,7 @@ func TestPollOptions(t *testing.T) {
 	r := newTestRequest()
 	WithPollInterval(250 * time.Millisecond).applyWait(r)
 	WithPollTimeout(30 * time.Second).applyWait(r)
+	WithPollFailureGrace(5 * time.Second).applyWait(r)
 	WithOperationLabel("custom label").applyWait(r)
 
 	if r.pollInterval != 250*time.Millisecond {
@@ -165,6 +166,9 @@ func TestPollOptions(t *testing.T) {
 	}
 	if r.pollTimeout != 30*time.Second {
 		t.Errorf("pollTimeout = %v", r.pollTimeout)
+	}
+	if r.pollFailureGrace != 5*time.Second {
+		t.Errorf("pollFailureGrace = %v", r.pollFailureGrace)
 	}
 	if r.operationLabel != "custom label" {
 		t.Errorf("operationLabel = %q", r.operationLabel)

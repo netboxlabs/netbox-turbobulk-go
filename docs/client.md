@@ -243,10 +243,13 @@ func (c *Client) WaitForJob(ctx context.Context, jobID string, opts ...WaitOptio
 
 Polls a job until it reaches a terminal state. A job that ends in the errored or failed state returns `*JobFailedError` carrying the full result. Polling stops at the earlier of the poll timeout (one hour by default) and the context's deadline.
 
+A status read that fails transiently does not abandon the job. A transport error, a 429, a 5xx, or the 404 a freshly submitted job can briefly return is retried on the next poll tick, for up to thirty seconds of consecutive failures by default — see `WithPollFailureGrace`. Failures that a retry cannot fix end the poll at once: an authentication failure, a response the client cannot parse, and a canceled context. When the grace window does close, the error is a `*ConnectionError` wrapping the last failure, so `errors.As` still reaches the underlying `*HTTPError`.
+
 ```go
 res, err := c.WaitForJob(ctx, jobID,
 	turbobulk.WithPollInterval(2*time.Second),
 	turbobulk.WithPollTimeout(10*time.Minute),
+	turbobulk.WithPollFailureGrace(2*time.Minute), // ride out a NetBox restart
 )
 if err != nil {
 	log.Fatal(err)
@@ -332,6 +335,7 @@ Options are Go interfaces with a single unexported method, so each option is onl
 | `WithClientCacheKey` | — | — | yes | — | — | — |
 | `WithPollInterval` | yes | yes | yes | — | yes | — |
 | `WithPollTimeout` | yes | yes | yes | — | yes | — |
+| `WithPollFailureGrace` | yes | yes | yes | — | yes | — |
 | `WithProgress` | yes | yes | yes | — | yes | yes |
 | `WithOperationLabel` | — | — | — | — | yes | — |
 | `WithOptionalFields` | — | — | — | yes | — | — |
@@ -558,6 +562,7 @@ res, err := c.Load(ctx, "dcim.device", "devices.jsonl.gz",
 | `wait=False` | `WithNoWait()` |
 | `timeout=3600` | `WithPollTimeout(time.Duration)` |
 | `poll_interval=1.0` | `WithPollInterval(time.Duration)` |
+| _(no equivalent)_ | `WithPollFailureGrace(time.Duration)` — the Python client abandoned a job on its first failed status read |
 | `dispatch_events=None` | omit `WithDispatchEvents` entirely — the server keeps its global configuration |
 | `apply_save_hooks=None` | omit `WithApplySaveHooks` entirely — the server keeps its default |
 

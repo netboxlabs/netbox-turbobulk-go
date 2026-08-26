@@ -18,6 +18,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - `WaitForJob` is now public. The Python client had it only as the private `_wait_for_job`.
+- `WithPollFailureGrace` — job polling now rides out transient status-read failures (transport errors, 429, 5xx, and the 404 a freshly submitted job can briefly return) for up to thirty seconds of consecutive failures by default, instead of abandoning the job on the first one. Failures a retry cannot fix — authentication, an unparseable response, a canceled context — still end the poll immediately. Applies to `Load`, `Delete`, `Export`, and `WaitForJob`.
 
 ### Fixed
 

@@ -2,8 +2,10 @@ package turbobulk
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"time"
 )
 
@@ -61,7 +63,8 @@ func (c *Client) JobStatus(ctx context.Context, jobID string) (*JobResult, error
 // the errored or failed state returns *JobFailedError carrying the full result.
 //
 // Polling stops at the earlier of the poll timeout (one hour by default, see
-// WithPollTimeout) and the context's deadline.
+// WithPollTimeout) and the context's deadline. A status read that fails
+// transiently does not end the poll; see WithPollFailureGrace.
 func (c *Client) WaitForJob(ctx context.Context, jobID string, opts ...WaitOption) (*JobResult, error) {
 	r := newRequest()
 	r.progress = c.progress
@@ -83,6 +86,10 @@ func (c *Client) waitForJob(ctx context.Context, jobID string, r *request) (*Job
 	start := time.Now()
 	deadline := start.Add(r.pollTimeout)
 	lastStatus := ""
+	// firstFailure marks the start of the current run of failed status reads
+	// and is zeroed by every successful one, so the grace window covers
+	// consecutive failures rather than their lifetime total.
+	var firstFailure time.Time
 
 	ticker := time.NewTicker(r.pollInterval)
 	defer ticker.Stop()
@@ -97,8 +104,30 @@ func (c *Client) waitForJob(ctx context.Context, jobID string, r *request) (*Job
 
 		result, err := c.JobStatus(ctx, jobID)
 		if err != nil {
-			return nil, err
+			if !retryableStatusErr(ctx, err) {
+				return nil, err
+			}
+			if firstFailure.IsZero() {
+				firstFailure = time.Now()
+			}
+			// A non-positive grace is checked separately so the first
+			// failure is fatal, rather than relying on a comparison
+			// against an elapsed time that has only just started.
+			if r.pollFailureGrace <= 0 || time.Since(firstFailure) > r.pollFailureGrace {
+				return nil, &ConnectionError{
+					Op:  fmt.Sprintf("job %s status unreadable for %s", jobID, r.pollFailureGrace),
+					Err: err,
+				}
+			}
+			// No extra backoff: the ticker already spaces attempts by the
+			// poll interval, and the poll timeout still bounds the whole
+			// wait.
+			if err := awaitTick(ctx, jobID, ticker); err != nil {
+				return nil, err
+			}
+			continue
 		}
+		firstFailure = time.Time{}
 
 		elapsed := time.Since(start)
 		if r.progress != nil && result.Status != lastStatus {
@@ -125,10 +154,57 @@ func (c *Client) waitForJob(ctx context.Context, jobID string, r *request) (*Job
 			return nil, &JobFailedError{Msg: "turbobulk: job failed: " + msg, Result: result}
 		}
 
-		select {
-		case <-ctx.Done():
-			return nil, &ConnectionError{Op: "polling job " + jobID, Err: ctx.Err()}
-		case <-ticker.C:
+		if err := awaitTick(ctx, jobID, ticker); err != nil {
+			return nil, err
 		}
 	}
+}
+
+// awaitTick blocks until the next poll tick, returning a *ConnectionError if
+// the context is canceled first.
+func awaitTick(ctx context.Context, jobID string, ticker *time.Ticker) error {
+	select {
+	case <-ctx.Done():
+		return &ConnectionError{Op: "polling job " + jobID, Err: ctx.Err()}
+	case <-ticker.C:
+		return nil
+	}
+}
+
+// retryableStatusErr reports whether a failed job status read is transient
+// enough to be worth polling through. Transport failures, rate limiting and
+// server-side errors are transient, as is the 404 a job can return in the
+// window between submission and becoming readable. An authentication failure,
+// a response the client cannot parse, and a canceled context will not resolve
+// on a retry, so they end the poll immediately.
+func retryableStatusErr(ctx context.Context, err error) bool {
+	// Checked first because c.do wraps a canceled context into a
+	// *ConnectionError, which would otherwise read as retryable. The poll
+	// loop would still stop at its next tick, but a classifier that calls
+	// cancellation transient is a trap for any later caller.
+	if ctx.Err() != nil {
+		return false
+	}
+
+	var authErr *AuthError
+	if errors.As(err, &authErr) {
+		return false
+	}
+
+	// A ValidationError here means the server answered 2xx with a body that
+	// is not the JobResult shape — a contract problem, not a blip.
+	var valErr *ValidationError
+	if errors.As(err, &valErr) {
+		return false
+	}
+
+	var httpErr *HTTPError
+	if errors.As(err, &httpErr) {
+		return httpErr.StatusCode == http.StatusNotFound ||
+			httpErr.StatusCode == http.StatusTooManyRequests ||
+			httpErr.StatusCode >= 500
+	}
+
+	var connErr *ConnectionError
+	return errors.As(err, &connErr)
 }

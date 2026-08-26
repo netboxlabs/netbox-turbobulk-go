@@ -218,3 +218,232 @@ func TestLogProgressOutputFormat(t *testing.T) {
 		}
 	}
 }
+
+// TestWaitForJobPollsThroughTransientFailures covers each status-read failure
+// the poll loop is expected to tolerate: a 5xx, a 429, and the 404 a job can
+// return in the window between submission and becoming readable.
+func TestWaitForJobPollsThroughTransientFailures(t *testing.T) {
+	for _, code := range []int{
+		http.StatusNotFound,
+		http.StatusTooManyRequests,
+		http.StatusServiceUnavailable,
+		http.StatusInternalServerError,
+	} {
+		t.Run(http.StatusText(code), func(t *testing.T) {
+			var calls atomic.Int32
+			srv := testutil.NewServer(t, func(w http.ResponseWriter, r *http.Request) {
+				if calls.Add(1) < 3 {
+					w.WriteHeader(code)
+					return
+				}
+				w.Write([]byte(`{"job_id":"j1","status":"completed"}`))
+			})
+			c := mustClient(t, srv.URL, "nbt_k.v")
+
+			got, err := c.WaitForJob(context.Background(), "j1",
+				WithPollInterval(time.Millisecond),
+				WithPollFailureGrace(time.Minute),
+			)
+			if err != nil {
+				t.Fatalf("WaitForJob: %v", err)
+			}
+			if got.Status != "completed" {
+				t.Errorf("Status = %q", got.Status)
+			}
+			if calls.Load() != 3 {
+				t.Errorf("polled %d times, want 3", calls.Load())
+			}
+		})
+	}
+}
+
+func TestWaitForJobGivesUpAfterFailureGrace(t *testing.T) {
+	srv := testutil.NewServer(t, func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusBadGateway)
+	})
+	c := mustClient(t, srv.URL, "nbt_k.v")
+
+	_, err := c.WaitForJob(context.Background(), "j1",
+		WithPollInterval(time.Millisecond),
+		WithPollFailureGrace(20*time.Millisecond),
+		WithPollTimeout(time.Hour),
+	)
+	if err == nil {
+		t.Fatal("WaitForJob returned nil, want a give-up error")
+	}
+	if !strings.Contains(err.Error(), "unreadable") {
+		t.Errorf("error = %q, want it to report the status as unreadable", err)
+	}
+	// The last transient failure stays reachable, so a caller can tell a
+	// bad gateway from a dropped connection.
+	var he *HTTPError
+	if !errors.As(err, &he) {
+		t.Fatalf("error does not unwrap to *HTTPError: %v", err)
+	}
+	if he.StatusCode != http.StatusBadGateway {
+		t.Errorf("StatusCode = %d, want %d", he.StatusCode, http.StatusBadGateway)
+	}
+}
+
+// TestWaitForJobFailureGraceIsConsecutive checks that the grace window is
+// measured per run of failures, not over the job's lifetime: two runs that
+// each fit inside the window are tolerated even though together they exceed
+// it. Failures are delayed server-side so the elapsed times are real.
+func TestWaitForJobFailureGraceIsConsecutive(t *testing.T) {
+	const failDelay = 40 * time.Millisecond
+	var calls atomic.Int32
+	srv := testutil.NewServer(t, func(w http.ResponseWriter, r *http.Request) {
+		// Two failures, a success that resets the window, two more
+		// failures, then completion.
+		switch calls.Add(1) {
+		case 1, 2, 4, 5:
+			time.Sleep(failDelay)
+			w.WriteHeader(http.StatusServiceUnavailable)
+		case 3:
+			w.Write([]byte(`{"job_id":"j1","status":"running"}`))
+		default:
+			w.Write([]byte(`{"job_id":"j1","status":"completed"}`))
+		}
+	})
+	c := mustClient(t, srv.URL, "nbt_k.v")
+
+	// The window is stamped after the first failing response, so it spans
+	// one failDelay within a run and three across the whole job. A grace
+	// between those two is tolerant only if the success resets it.
+	got, err := c.WaitForJob(context.Background(), "j1",
+		WithPollInterval(time.Millisecond),
+		WithPollFailureGrace(70*time.Millisecond),
+		WithPollTimeout(time.Hour),
+	)
+	if err != nil {
+		t.Fatalf("WaitForJob: %v (the successful read should have reset the grace window)", err)
+	}
+	if got.Status != "completed" {
+		t.Errorf("Status = %q", got.Status)
+	}
+}
+
+func TestWaitForJobZeroFailureGraceIsFatalOnFirstFailure(t *testing.T) {
+	var calls atomic.Int32
+	srv := testutil.NewServer(t, func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		w.WriteHeader(http.StatusServiceUnavailable)
+	})
+	c := mustClient(t, srv.URL, "nbt_k.v")
+
+	_, err := c.WaitForJob(context.Background(), "j1",
+		WithPollInterval(time.Millisecond),
+		WithPollFailureGrace(0),
+	)
+	if err == nil {
+		t.Fatal("WaitForJob returned nil, want the first failure to be fatal")
+	}
+	if calls.Load() != 1 {
+		t.Errorf("polled %d times, want 1", calls.Load())
+	}
+}
+
+// TestWaitForJobFailsFastOnPermanentStatusErrors covers the failures that a
+// retry cannot resolve. Each must surface its own error type after a single
+// poll rather than being retried until the grace window closes.
+func TestWaitForJobFailsFastOnPermanentStatusErrors(t *testing.T) {
+	cases := []struct {
+		name   string
+		handle http.HandlerFunc
+		assert func(*testing.T, error)
+	}{
+		{
+			name: "unauthorized",
+			handle: func(w http.ResponseWriter, r *http.Request) {
+				w.WriteHeader(http.StatusUnauthorized)
+			},
+			assert: func(t *testing.T, err error) {
+				var ae *AuthError
+				if !errors.As(err, &ae) {
+					t.Fatalf("error is %T, want *AuthError: %v", err, err)
+				}
+			},
+		},
+		{
+			name: "client_error",
+			handle: func(w http.ResponseWriter, r *http.Request) {
+				w.WriteHeader(http.StatusBadRequest)
+			},
+			assert: func(t *testing.T, err error) {
+				var he *HTTPError
+				if !errors.As(err, &he) {
+					t.Fatalf("error is %T, want *HTTPError: %v", err, err)
+				}
+				if he.StatusCode != http.StatusBadRequest {
+					t.Errorf("StatusCode = %d, want 400", he.StatusCode)
+				}
+			},
+		},
+		{
+			name: "undecodable_body",
+			handle: func(w http.ResponseWriter, r *http.Request) {
+				w.Write([]byte(`not json`))
+			},
+			assert: func(t *testing.T, err error) {
+				var ve *ValidationError
+				if !errors.As(err, &ve) {
+					t.Fatalf("error is %T, want *ValidationError: %v", err, err)
+				}
+			},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var calls atomic.Int32
+			srv := testutil.NewServer(t, func(w http.ResponseWriter, r *http.Request) {
+				calls.Add(1)
+				tc.handle(w, r)
+			})
+			c := mustClient(t, srv.URL, "nbt_k.v")
+
+			_, err := c.WaitForJob(context.Background(), "j1",
+				WithPollInterval(time.Millisecond),
+				WithPollFailureGrace(time.Hour),
+				WithPollTimeout(time.Hour),
+			)
+			if err == nil {
+				t.Fatal("WaitForJob returned nil, want an error")
+			}
+			tc.assert(t, err)
+			if calls.Load() != 1 {
+				t.Errorf("polled %d times, want 1 (the failure is not retryable)", calls.Load())
+			}
+		})
+	}
+}
+
+// TestWaitForJobCancellationBeatsFailureGrace checks that cancellation ends a
+// run of failing status reads instead of being absorbed by the grace window,
+// which here is long enough to outlast the test many times over.
+func TestWaitForJobCancellationBeatsFailureGrace(t *testing.T) {
+	srv := testutil.NewServer(t, func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusServiceUnavailable)
+	})
+	c := mustClient(t, srv.URL, "nbt_k.v")
+
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	defer cancel()
+
+	_, err := c.WaitForJob(ctx, "j1",
+		WithPollInterval(time.Millisecond),
+		WithPollFailureGrace(time.Hour),
+		WithPollTimeout(time.Hour),
+	)
+	if err == nil {
+		t.Fatal("WaitForJob returned nil, want a cancellation error")
+	}
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("error does not unwrap to context.DeadlineExceeded: %v", err)
+	}
+}
+
+func TestNewRequestDefaultsFailureGrace(t *testing.T) {
+	if got := newRequest().pollFailureGrace; got != defaultPollFailureGrace {
+		t.Errorf("pollFailureGrace = %v, want %v", got, defaultPollFailureGrace)
+	}
+}

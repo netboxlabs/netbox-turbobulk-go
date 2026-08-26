@@ -11,32 +11,38 @@ import (
 const (
 	defaultPollInterval = 1 * time.Second
 	defaultPollTimeout  = 1 * time.Hour
+	// defaultPollFailureGrace is how long a polled job may keep failing to
+	// report its status before the poll gives up. The Python client had no
+	// equivalent: it abandoned the job on the first failed status read.
+	defaultPollFailureGrace = 30 * time.Second
 )
 
 // request accumulates everything an option can set. Exactly one instance is
 // built per API call and consumed by the method that owns it.
 type request struct {
-	form            url.Values
-	body            map[string]any
-	postHooks       map[string]bool
-	pollInterval    time.Duration
-	pollTimeout     time.Duration
-	progress        func(Progress)
-	wait            bool
-	outputPath      string
-	includeOptional bool
-	operationLabel  string
+	form             url.Values
+	body             map[string]any
+	postHooks        map[string]bool
+	pollInterval     time.Duration
+	pollTimeout      time.Duration
+	pollFailureGrace time.Duration
+	progress         func(Progress)
+	wait             bool
+	outputPath       string
+	includeOptional  bool
+	operationLabel   string
 }
 
 // newRequest builds a request with the package defaults: polling enabled with
 // the default interval and timeout, waiting for job completion.
 func newRequest() *request {
 	return &request{
-		form:         url.Values{},
-		body:         map[string]any{},
-		pollInterval: defaultPollInterval,
-		pollTimeout:  defaultPollTimeout,
-		wait:         true,
+		form:             url.Values{},
+		body:             map[string]any{},
+		pollInterval:     defaultPollInterval,
+		pollTimeout:      defaultPollTimeout,
+		pollFailureGrace: defaultPollFailureGrace,
+		wait:             true,
 	}
 }
 
@@ -334,6 +340,26 @@ func WithPollTimeout(d time.Duration) interface {
 	WaitOption
 } {
 	return pollOpt(func(r *request) { r.pollTimeout = d })
+}
+
+// WithPollFailureGrace sets how long polling tolerates consecutive failures
+// to read a job's status before giving up, defaulting to thirty seconds. Only
+// transient failures are tolerated — a transport error, a 429, a 5xx, or the
+// 404 a freshly submitted job can return before it becomes readable. An
+// authentication failure, an unparseable response, or a canceled context ends
+// the poll at once regardless of this setting, as does the poll timeout.
+//
+// The window is measured from the first failure and resets on every
+// successful read, so a long job survives repeated brief outages. A duration
+// of zero or less disables tolerance, making the first transient failure
+// fatal.
+func WithPollFailureGrace(d time.Duration) interface {
+	LoadOption
+	DeleteOption
+	ExportOption
+	WaitOption
+} {
+	return pollOpt(func(r *request) { r.pollFailureGrace = d })
 }
 
 // WithProgress installs a callback invoked on each job status change. Passed to
