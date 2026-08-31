@@ -13,7 +13,7 @@
 //
 // Usage:
 //
-//	go run ./03-export-transform --url https://your-instance.cloud.netboxapp.com --token YOUR_TOKEN
+//	go run ./03-export-transform --url https://your-instance.cloud.netboxapp.com --token YOUR_TOKEN --filter-prefix test
 //
 // Or set NETBOX_URL and NETBOX_TOKEN and run without flags.
 //
