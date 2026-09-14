@@ -2,8 +2,10 @@
 // the TurboBulk examples.
 //
 // The default configuration describes a fabric of 4,384 devices and roughly
-// 34,816 cables. Raising Pods or NICsPerGPUServer scales it toward the 200,000
-// cables example 06 advertises.
+// 34,816 cables. Raising Pods scales it toward the 200,000 cables example 06
+// advertises; so does raising NICsPerGPUServer or GPUServersPerLeaf, but each
+// server NIC claims a leaf downlink port, so LeafPorts has to grow with them.
+// Config.Validate reports a switch that has run out of ports.
 package topology
 
 import (
@@ -32,8 +34,10 @@ import (
 //	4,096 servers x 8 NICs = 32,768 server connections
 //
 // Scaling to ~200K cables:
-//   - Increase pods to 16 or more.
-//   - Or increase NICsPerGPUServer.
+//   - Increase pods to 16 or more. This needs no extra switch ports: a pod is
+//     self-contained.
+//   - Or increase NICsPerGPUServer or GPUServersPerLeaf, raising LeafPorts to
+//     match. Every server NIC claims one leaf downlink port.
 //   - Or add management/console cabling.
 type Config struct {
 	// Pods is the number of pods in the fabric.
@@ -74,7 +78,12 @@ func Default() Config {
 	return Config{
 		Pods: 8, SpinesPerPod: 4, LeavesPerPod: 32,
 		GPUServersPerLeaf: 16, NICsPerGPUServer: 8,
-		SpinePorts: 64, LeafPorts: 64,
+		// LeafPorts must cover the uplinks plus one downlink per attached
+		// server NIC: 8 + 16*8 = 136. Validate enforces the relation, so a
+		// change to GPUServersPerLeaf or NICsPerGPUServer that outgrows the
+		// leaf is reported instead of silently generating cables whose
+		// leaf-side port has no interface.
+		SpinePorts: 64, LeafPorts: 136,
 		Prefix:              "gpu-dc",
 		SpineInterfaceType:  "400gbase-x-qsfpdd",
 		LeafInterfaceType:   "400gbase-x-qsfpdd",
@@ -107,9 +116,8 @@ func (c Config) TotalDevices() int {
 // SpineDownlinks returns the number of downlinks per spine to leaves. All
 // spine ports connect to leaves.
 //
-// Informational only: it mirrors the Python source's property but is not
-// consulted by Devices, Interfaces, or Cables, which recompute port ranges
-// inline.
+// Devices, Interfaces, and Cables recompute their port ranges inline rather
+// than calling this; Validate consults it to check the port budget.
 func (c Config) SpineDownlinks() int {
 	return c.SpinePorts
 }
@@ -122,11 +130,46 @@ func (c Config) LeafUplinks() int {
 
 // LeafDownlinks returns the number of downlinks per leaf to servers.
 //
-// Informational only: it mirrors the Python source's property but is not
-// consulted by Devices, Interfaces, or Cables, which recompute port ranges
-// inline.
+// Devices, Interfaces, and Cables recompute their port ranges inline rather
+// than calling this; Validate consults it to check the port budget.
 func (c Config) LeafDownlinks() int {
 	return c.LeafPorts - c.LeafUplinks()
+}
+
+// Validate reports whether the topology can be cabled as generated. It
+// returns nil when every cable Cables would generate has an interface at
+// both ends.
+//
+// Two port budgets have to balance:
+//
+//   - Each leaf takes one downlink port per attached server NIC, starting
+//     after its uplinks, so it needs LeafUplinks() + GPUServersPerLeaf *
+//     NICsPerGPUServer ports. Oversubscribe it and Cables generates cables
+//     whose leaf-side port number is past the last interface Interfaces
+//     created. Those cables load into NetBox with no terminations and show
+//     as unconnected.
+//   - Each spine takes two ports per leaf in its pod, so it needs
+//     2 * LeavesPerPod ports. Oversubscribe it and the spine port formula
+//     wraps, landing two cables on one spine interface.
+//
+// Cables calls this before generating anything. Call it directly to reject
+// an operator-supplied configuration before writing to NetBox.
+func (c Config) Validate() error {
+	if need := c.LeafUplinks() + c.GPUServersPerLeaf*c.NICsPerGPUServer; c.LeafPorts < need {
+		return fmt.Errorf(
+			"leaf switch oversubscribed: LeafPorts is %d but %d ports are needed "+
+				"(LeafUplinks %d + GPUServersPerLeaf %d * NICsPerGPUServer %d); "+
+				"raise LeafPorts to %d or attach fewer servers per leaf",
+			c.LeafPorts, need, c.LeafUplinks(), c.GPUServersPerLeaf, c.NICsPerGPUServer, need)
+	}
+	if need := 2 * c.LeavesPerPod; c.SpinePorts < need {
+		return fmt.Errorf(
+			"spine switch oversubscribed: SpinePorts is %d but %d ports are needed "+
+				"(2 redundant links to each of %d leaves per pod); "+
+				"raise SpinePorts to %d or use fewer leaves per pod",
+			c.SpinePorts, need, c.LeavesPerPod, need)
+	}
+	return nil
 }
 
 // EstimatedCables returns the estimated total cable count: spine-to-leaf
@@ -183,29 +226,50 @@ func serverCableLabel(prefix string, cableIdx int) string {
 	return fmt.Sprintf("%s-srv-%06d", prefix, cableIdx)
 }
 
+// spineTypeSlug formats the device type slug and name for a spine switch
+// with ports 400G ports. The port count is part of the identity, so a
+// change to SpinePorts cannot leave the model name describing a switch of a
+// different size.
+func spineTypeSlug(prefix string, ports int) string {
+	return fmt.Sprintf("%s-spine-%dx400g", prefix, ports)
+}
+
+// leafTypeSlug formats the device type slug and name for a leaf switch with
+// ports 400G ports.
+func leafTypeSlug(prefix string, ports int) string {
+	return fmt.Sprintf("%s-leaf-%dx400g", prefix, ports)
+}
+
+// gpuTypeSlug formats the device type slug and name for a GPU server with
+// nics 400G NICs.
+func gpuTypeSlug(prefix string, nics int) string {
+	return fmt.Sprintf("%s-gpu-%dx400g", prefix, nics)
+}
+
 // DeviceTypes returns the device type definitions for spine, leaf, and GPU
-// server devices.
+// server devices. Each model name carries the port count it was generated
+// with.
 func (c Config) DeviceTypes() []map[string]any {
 	return []map[string]any{
 		{
-			"name":         fmt.Sprintf("%s-spine-64x400g", c.Prefix),
+			"name":         spineTypeSlug(c.Prefix, c.SpinePorts),
 			"manufacturer": c.Prefix, // Will need to resolve to ID.
-			"model":        "Spine-64x400G",
-			"slug":         fmt.Sprintf("%s-spine-64x400g", c.Prefix),
+			"model":        fmt.Sprintf("Spine-%dx400G", c.SpinePorts),
+			"slug":         spineTypeSlug(c.Prefix, c.SpinePorts),
 			"u_height":     2,
 		},
 		{
-			"name":         fmt.Sprintf("%s-leaf-64x400g", c.Prefix),
+			"name":         leafTypeSlug(c.Prefix, c.LeafPorts),
 			"manufacturer": c.Prefix,
-			"model":        "Leaf-64x400G",
-			"slug":         fmt.Sprintf("%s-leaf-64x400g", c.Prefix),
+			"model":        fmt.Sprintf("Leaf-%dx400G", c.LeafPorts),
+			"slug":         leafTypeSlug(c.Prefix, c.LeafPorts),
 			"u_height":     1,
 		},
 		{
-			"name":         fmt.Sprintf("%s-gpu-8x400g", c.Prefix),
+			"name":         gpuTypeSlug(c.Prefix, c.NICsPerGPUServer),
 			"manufacturer": c.Prefix,
-			"model":        "GPU-8x400G",
-			"slug":         fmt.Sprintf("%s-gpu-8x400g", c.Prefix),
+			"model":        fmt.Sprintf("GPU-%dx400G", c.NICsPerGPUServer),
+			"slug":         gpuTypeSlug(c.Prefix, c.NICsPerGPUServer),
 			"u_height":     6, // Typical GPU server height.
 		},
 	}
@@ -252,7 +316,7 @@ func (c Config) Devices(siteID int, typeIDs, roleIDs map[string]int) map[string]
 	}
 
 	// Spine switches.
-	spineTypeID := typeIDs[fmt.Sprintf("%s-spine-64x400g", c.Prefix)]
+	spineTypeID := typeIDs[spineTypeSlug(c.Prefix, c.SpinePorts)]
 	spineRoleID := roleIDs[fmt.Sprintf("%s-spine", c.Prefix)]
 
 	for pod := range c.Pods {
@@ -267,7 +331,7 @@ func (c Config) Devices(siteID int, typeIDs, roleIDs map[string]int) map[string]
 	}
 
 	// Leaf switches.
-	leafTypeID := typeIDs[fmt.Sprintf("%s-leaf-64x400g", c.Prefix)]
+	leafTypeID := typeIDs[leafTypeSlug(c.Prefix, c.LeafPorts)]
 	leafRoleID := roleIDs[fmt.Sprintf("%s-leaf", c.Prefix)]
 
 	for pod := range c.Pods {
@@ -282,7 +346,7 @@ func (c Config) Devices(siteID int, typeIDs, roleIDs map[string]int) map[string]
 	}
 
 	// GPU servers.
-	gpuTypeID := typeIDs[fmt.Sprintf("%s-gpu-8x400g", c.Prefix)]
+	gpuTypeID := typeIDs[gpuTypeSlug(c.Prefix, c.NICsPerGPUServer)]
 	gpuRoleID := roleIDs[fmt.Sprintf("%s-gpu-server", c.Prefix)]
 
 	serverNum := 0
@@ -405,7 +469,16 @@ type terminationStage struct {
 // column values), matching the Python source's Dict[str, List[Any]] shape.
 // terminations is returned as map[string][]any specifically so it chains
 // directly into UpdateTerminationsWithCableIDs without conversion.
-func (c Config) Cables(interfaceIDs map[string]int, terminationTypeID int) (cables, terminations map[string][]any) {
+//
+// It returns Validate's error, and generates nothing, when the topology
+// cannot be cabled: a leaf or spine short of ports would otherwise yield
+// cables with no terminations, which NetBox accepts and displays as
+// unconnected.
+func (c Config) Cables(interfaceIDs map[string]int, terminationTypeID int) (cables, terminations map[string][]any, err error) {
+	if err := c.Validate(); err != nil {
+		return nil, nil, err
+	}
+
 	cables = map[string][]any{
 		"type":   {},
 		"status": {},
@@ -516,7 +589,48 @@ func (c Config) Cables(interfaceIDs map[string]int, terminationTypeID int) (cabl
 		terminations["_label"] = append(terminations["_label"], stage.label)
 	}
 
-	return cables, terminations
+	return cables, terminations, nil
+}
+
+// CheckTerminationCoverage reports cables that would load into NetBox with
+// no terminations, showing in the UI as unconnected.
+//
+// Cables emits a cable row for every link in the topology but stages a
+// termination pair only when it can resolve an interface ID for both ends,
+// so an interface missing from NetBox costs a cable its terminations while
+// leaving the cable itself in the batch. Call this on Cables's output,
+// before UpdateTerminationsWithCableIDs drops the "_label" column this
+// matches on.
+//
+// The returned error names the shortfall and up to a few affected labels.
+func CheckTerminationCoverage(cables, terminations map[string][]any) error {
+	perLabel := make(map[string]int, len(cables["label"]))
+	for _, labelAny := range terminations["_label"] {
+		if label, ok := labelAny.(string); ok {
+			perLabel[label]++
+		}
+	}
+
+	var short int
+	var examples []string
+	for _, labelAny := range cables["label"] {
+		label, _ := labelAny.(string)
+		if perLabel[label] == 2 {
+			continue
+		}
+		short++
+		if len(examples) < 3 {
+			examples = append(examples, label)
+		}
+	}
+	if short == 0 {
+		return nil
+	}
+
+	return fmt.Errorf(
+		"%s of %s cables have no termination pair (e.g. %s): the interfaces they "+
+			"terminate on are missing, so these cables would load unconnected",
+		comma(short), comma(len(cables["label"])), strings.Join(examples, ", "))
 }
 
 // UpdateTerminationsWithCableIDs updates termination records with actual

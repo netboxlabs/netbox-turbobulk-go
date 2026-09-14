@@ -133,6 +133,12 @@ func main() {
 	cfg.GPUServersPerLeaf = *gpuServersPerLeaf
 	cfg.NICsPerGPUServer = *nicsPerGPUServer
 
+	// The flags can oversubscribe the switches the default config sizes.
+	// Reject that here, before any object reaches NetBox.
+	if err := cfg.Validate(); err != nil {
+		runner.Fatal(err)
+	}
+
 	c, err := runner.Client(runner.Flags{URL: *nbURL, Token: *token})
 	if err != nil {
 		runner.Fatal(err)
@@ -397,9 +403,19 @@ func cmdPush(ctx context.Context, c *turbobulk.Client, cfg topology.Config) erro
 	fmt.Printf("  Interface ContentType ID: %d\n", ctID)
 
 	fmt.Println("\nGenerating cables...")
-	cables, terminations := cfg.Cables(interfaceMap, ctID)
+	cables, terminations, err := cfg.Cables(interfaceMap, ctID)
+	if err != nil {
+		return err
+	}
 	fmt.Printf("  Generated %s cables\n", comma(len(cables["label"])))
 	fmt.Printf("  Generated %s termination records\n", comma(len(terminations["cable_id"])))
+
+	// A cable whose interfaces are missing from NetBox loads with no
+	// terminations and shows as unconnected. Refuse the push while nothing
+	// has been written yet.
+	if err := topology.CheckTerminationCoverage(cables, terminations); err != nil {
+		return fmt.Errorf("%w; run 'devices' to create the missing interfaces, then retry", err)
+	}
 
 	// Load cables.
 	fmt.Println("\nLoading cables...")
@@ -416,6 +432,10 @@ func cmdPush(ctx context.Context, c *turbobulk.Client, cfg topology.Config) erro
 	duration := time.Since(start)
 	rows := rowsAffected(result)
 	fmt.Printf("  Loaded %s cables in %.1fs (%.0f cables/sec)\n", comma(rows), duration.Seconds(), perSecond(rows, duration))
+
+	if err := checkLoadedRows("cable", len(cables["label"]), result); err != nil {
+		return err
+	}
 
 	// Learn the cable IDs the server assigned. WithForceRefresh bypasses the
 	// export cache: without it, a cached export of dcim.cable from an
@@ -441,6 +461,14 @@ func cmdPush(ctx context.Context, c *turbobulk.Client, cfg topology.Config) erro
 	labelToID := labelIDMap(cableExport)
 	fmt.Printf("  Retrieved %s cable IDs\n", comma(len(labelToID)))
 
+	// A cable missing from the export gets no ID, and
+	// UpdateTerminationsWithCableIDs drops its termination rows. The cable
+	// is already in NetBox at this point, so say so plainly.
+	if err := checkCableIDCoverage(cables["label"], labelToID); err != nil {
+		return fmt.Errorf("%w; the cables are loaded but their terminations are not, "+
+			"so re-run 'push' or 'delete' the batch", err)
+	}
+
 	// Update terminations with cable IDs.
 	fmt.Println("\nUpdating terminations with cable IDs...")
 	updatedTerminations := topology.UpdateTerminationsWithCableIDs(terminations, labelToID)
@@ -462,10 +490,14 @@ func cmdPush(ctx context.Context, c *turbobulk.Client, cfg topology.Config) erro
 	rows = rowsAffected(result)
 	fmt.Printf("  Loaded %s terminations in %.1fs (%.0f terminations/sec)\n", comma(rows), duration.Seconds(), perSecond(rows, duration))
 
+	if err := checkLoadedRows("cable termination", len(updatedTerminations["cable_id"]), result); err != nil {
+		return err
+	}
+
 	fmt.Println()
 	runner.Section(os.Stdout, "CABLE DESIGN PUSHED!")
 	fmt.Printf("Cables:       %s\n", comma(len(cables["label"])))
-	fmt.Printf("Terminations: %s\n", comma(len(updatedTerminations["cable_id"])))
+	fmt.Printf("Terminations: %s (2 per cable)\n", comma(len(updatedTerminations["cable_id"])))
 	fmt.Printf("\nView cables at: %s/dcim/cables/?label__startswith=%s\n", c.BaseURL, cfg.Prefix)
 	return nil
 }
@@ -752,6 +784,44 @@ func isUniqueViolation(err error) bool {
 // the job result carries no data payload — matching the Python original's
 // `result.get('data', {}).get('rows_affected', 0)`, rather than the "N/A"
 // string fallback examples 01-04's generic "Rows:" summary line uses.
+// checkLoadedRows reports a load that wrote fewer rows than it submitted.
+//
+// A completed job need not carry a data block, and an absent row count must
+// not be read as a load that wrote nothing, so an unreported count is left
+// unchecked rather than treated as zero.
+func checkLoadedRows(objectType string, submitted int, result *turbobulk.JobResult) error {
+	if result.Data == nil {
+		return nil // Nothing to compare against.
+	}
+	if loaded := result.Data.RowsAffected; loaded < submitted {
+		return fmt.Errorf("submitted %s %s rows but NetBox reported %s written: %s missing",
+			comma(submitted), objectType, comma(loaded), comma(submitted-loaded))
+	}
+	return nil
+}
+
+// checkCableIDCoverage reports cable labels that came back from the export
+// with no ID. Terminations for those cables cannot be built.
+func checkCableIDCoverage(labels []any, labelToID map[string]int) error {
+	var missing int
+	var examples []string
+	for _, labelAny := range labels {
+		label, _ := labelAny.(string)
+		if _, ok := labelToID[label]; ok {
+			continue
+		}
+		missing++
+		if len(examples) < 3 {
+			examples = append(examples, label)
+		}
+	}
+	if missing == 0 {
+		return nil
+	}
+	return fmt.Errorf("%s of %s loaded cables came back from the export with no ID (e.g. %s)",
+		comma(missing), comma(len(labels)), strings.Join(examples, ", "))
+}
+
 func rowsAffected(result *turbobulk.JobResult) int {
 	if result.Data == nil {
 		return 0
