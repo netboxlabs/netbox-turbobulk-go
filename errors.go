@@ -55,12 +55,9 @@ func (e *JobFailedError) Unwrap() error { return ErrTurboBulk }
 // could not be understood: a dry-run or pre-validation rejection from the
 // server, invalid client configuration, a request body that failed to
 // encode, or a response that was missing data or did not match the shape an
-// endpoint promises. Errors holds the server's error entries for a dry-run
-// or pre-validation rejection, whose element shape the API does not specify;
-// it is nil for the other cases.
+// endpoint promises.
 type ValidationError struct {
-	Msg    string
-	Errors []any
+	Msg string
 }
 
 // Error implements the error interface for ValidationError.

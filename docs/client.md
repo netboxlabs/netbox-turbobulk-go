@@ -475,7 +475,7 @@ var ErrTurboBulk = errors.New("turbobulk")
 |------|---------|-----------------|
 | `*AuthError` | HTTP 401/403 that is an authentication or authorization failure | `StatusCode`, `Detail`, `Hint` (v2-token guidance) |
 | `*JobFailedError` | A bulk job that finished `errored` or `failed` | `Msg`, `Result *JobResult` |
-| `*ValidationError` | A request that couldn't be built, or a response that didn't match its documented shape; also a dry-run/pre-validation rejection | `Msg`, `Errors []any` |
+| `*ValidationError` | A request that couldn't be built, or a response that didn't match its documented shape; also a dry-run/pre-validation rejection | `Msg` |
 | `*ConnectionError` | A transport-level failure | `Op`, `Err error` (unwraps further, so `errors.Is(err, context.DeadlineExceeded)` works through it) |
 | `*HTTPError` | Any other non-2xx response | `StatusCode`, `Status`, `Body []byte` |
 
