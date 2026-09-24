@@ -63,8 +63,9 @@ func (c *Client) JobStatus(ctx context.Context, jobID string) (*JobResult, error
 // the errored or failed state returns *JobFailedError carrying the full result.
 //
 // Polling stops at the earlier of the poll timeout (one hour by default, see
-// WithPollTimeout) and the context's deadline. A status read that fails
-// transiently does not end the poll; see WithPollFailureGrace.
+// WithPollTimeout) and the context's deadline, even while a status read is
+// still waiting on the server. A status read that fails transiently does not
+// end the poll; see WithPollFailureGrace.
 func (c *Client) WaitForJob(ctx context.Context, jobID string, opts ...WaitOption) (*JobResult, error) {
 	r := newRequest()
 	r.progress = c.progress
@@ -94,16 +95,30 @@ func (c *Client) waitForJob(ctx context.Context, jobID string, r *request) (*Job
 	ticker := time.NewTicker(r.pollInterval)
 	defer ticker.Stop()
 
+	timedOut := func() error {
+		return &ConnectionError{
+			Op:  fmt.Sprintf("job %s timed out after %s", jobID, r.pollTimeout),
+			Err: context.DeadlineExceeded,
+		}
+	}
+
 	for {
 		if time.Now().After(deadline) {
-			return nil, &ConnectionError{
-				Op:  fmt.Sprintf("job %s timed out after %s", jobID, r.pollTimeout),
-				Err: context.DeadlineExceeded,
-			}
+			return nil, timedOut()
 		}
 
-		result, err := c.JobStatus(ctx, jobID)
+		// The check above runs only between polls, so a status read that
+		// never gets a response would never reach it. Bounding each read by
+		// the same deadline keeps the poll timeout true in that case.
+		readCtx, cancel := context.WithDeadline(ctx, deadline)
+		result, err := c.JobStatus(readCtx, jobID)
+		cancel()
 		if err != nil {
+			// Checked before the grace window, so a zero grace still reports
+			// the timeout rather than an unreadable status.
+			if ctx.Err() == nil && !time.Now().Before(deadline) {
+				return nil, timedOut()
+			}
 			if !retryableStatusErr(ctx, err) {
 				return nil, err
 			}

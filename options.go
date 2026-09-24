@@ -17,6 +17,16 @@ const (
 	defaultPollFailureGrace = 30 * time.Second
 )
 
+// defaultResponseHeaderTimeout caps how long the default client waits for a
+// response's headers once the request is fully sent, so a server that accepts
+// the connection and never answers cannot hang a call forever. It is not an
+// http.Client.Timeout: that would also cap reading the body, and cut off a
+// large export download. It is generous because the upload for Load is fully
+// sent before this clock starts, and the server may take a while to store the
+// file before it answers. WithHTTPClient replaces the default client, and
+// this timeout with it.
+const defaultResponseHeaderTimeout = 5 * time.Minute
+
 // request accumulates everything an option can set. Exactly one instance is
 // built per API call and consumed by the method that owns it.
 type request struct {
@@ -135,7 +145,9 @@ func WithToken(t string) ClientOption {
 
 // WithHTTPClient supplies the http.Client used for all requests. The client's
 // redirect policy is overridden, because download redirects must be followed
-// manually to strip the Authorization header.
+// manually to strip the Authorization header. Its timeouts are used as they
+// are: the default client's five-minute response header timeout does not
+// apply, so a client with no timeouts can wait on a silent server forever.
 func WithHTTPClient(h *http.Client) ClientOption {
 	return clientOpt(func(c *clientConfig) { c.httpClient = h })
 }

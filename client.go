@@ -56,7 +56,9 @@ func New(opts ...ClientOption) (*Client, error) {
 
 	hc := cfg.httpClient
 	if hc == nil {
-		hc = &http.Client{}
+		tr := http.DefaultTransport.(*http.Transport).Clone()
+		tr.ResponseHeaderTimeout = defaultResponseHeaderTimeout
+		hc = &http.Client{Transport: tr}
 	} else {
 		clone := *hc
 		hc = &clone

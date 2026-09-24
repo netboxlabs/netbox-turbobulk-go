@@ -172,6 +172,44 @@ func TestWaitForJobRespectsPollTimeout(t *testing.T) {
 	}
 }
 
+// TestWaitForJobPollTimeoutBoundsAHungStatusRead checks that the poll timeout
+// still ends the wait when a status read never gets a response. The deadline
+// check between polls cannot see this case, so the read itself must be bounded.
+func TestWaitForJobPollTimeoutBoundsAHungStatusRead(t *testing.T) {
+	srv := testutil.NewServer(t, func(w http.ResponseWriter, r *http.Request) {
+		<-r.Context().Done()
+	})
+	c := mustClient(t, srv.URL, "nbt_k.v")
+
+	done := make(chan error, 1)
+	go func() {
+		_, err := c.WaitForJob(context.Background(), "j1",
+			WithPollInterval(time.Millisecond),
+			WithPollTimeout(50*time.Millisecond),
+			WithPollFailureGrace(0),
+		)
+		done <- err
+	}()
+
+	select {
+	case err := <-done:
+		if err == nil {
+			t.Fatal("WaitForJob returned nil, want a timeout error")
+		}
+		if !strings.Contains(err.Error(), "timed out") {
+			t.Errorf("error = %q, want it to mention a timeout", err)
+		}
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Errorf("error does not unwrap to context.DeadlineExceeded: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		// Unblock the handler first, or the server's cleanup waits on it
+		// forever and the test hangs instead of failing.
+		srv.CloseClientConnections()
+		t.Fatal("WaitForJob still blocked on a status read long after the poll timeout")
+	}
+}
+
 func TestWaitForJobRespectsContextCancellation(t *testing.T) {
 	srv := testutil.NewServer(t, func(w http.ResponseWriter, r *http.Request) {
 		w.Write([]byte(`{"job_id":"j1","status":"running"}`))

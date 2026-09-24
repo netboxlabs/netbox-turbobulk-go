@@ -91,6 +91,42 @@ func TestNewMissingTokenFails(t *testing.T) {
 	}
 }
 
+func TestNewDefaultClientBoundsResponseHeaderWait(t *testing.T) {
+	for _, insecure := range []bool{false, true} {
+		opts := []ClientOption{WithBaseURL("http://netbox:8080"), WithToken("t")}
+		if insecure {
+			opts = append(opts, WithInsecureSkipVerify())
+		}
+		c, err := New(opts...)
+		if err != nil {
+			t.Fatalf("New: %v", err)
+		}
+		tr, ok := c.httpClient.Transport.(*http.Transport)
+		if !ok {
+			t.Fatalf("insecure=%v: Transport is %T, want *http.Transport", insecure, c.httpClient.Transport)
+		}
+		if tr.ResponseHeaderTimeout != defaultResponseHeaderTimeout {
+			t.Errorf("insecure=%v: ResponseHeaderTimeout = %v, want %v",
+				insecure, tr.ResponseHeaderTimeout, defaultResponseHeaderTimeout)
+		}
+		if c.httpClient.Timeout != 0 {
+			t.Errorf("insecure=%v: Timeout = %v, want 0 so long downloads and uploads are not cut off",
+				insecure, c.httpClient.Timeout)
+		}
+	}
+}
+
+func TestNewLeavesSuppliedClientTimeoutsAlone(t *testing.T) {
+	custom := &http.Client{Transport: &http.Transport{}}
+	c, err := New(WithBaseURL("http://netbox:8080"), WithToken("t"), WithHTTPClient(custom))
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	if tr := c.httpClient.Transport.(*http.Transport); tr.ResponseHeaderTimeout != 0 {
+		t.Errorf("ResponseHeaderTimeout = %v, want the supplied transport's 0", tr.ResponseHeaderTimeout)
+	}
+}
+
 // probe issues a GET through the client so transport behavior and error
 // mapping can be tested before any public API method exists.
 func probe(t *testing.T, c *Client) error {
