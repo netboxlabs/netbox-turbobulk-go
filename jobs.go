@@ -20,7 +20,10 @@ type Progress struct {
 	Status string
 	// Elapsed is the time since polling for this job began.
 	Elapsed time.Duration
-	// Result is set only on the terminal event.
+	// Result is the full job result, set only on the terminal event: Status
+	// completed, errored, or failed. It is nil on every earlier event, so a
+	// non-nil Result means the job has finished. Check Status to tell
+	// success from failure.
 	Result *JobResult
 }
 
@@ -146,13 +149,16 @@ func (c *Client) waitForJob(ctx context.Context, jobID string, r *request) (*Job
 
 		elapsed := time.Since(start)
 		if r.progress != nil && result.Status != lastStatus {
-			r.progress(Progress{
+			ev := Progress{
 				Operation: operation,
 				JobID:     jobID,
 				Status:    result.Status,
 				Elapsed:   elapsed,
-				Result:    result,
-			})
+			}
+			if isTerminalStatus(result.Status) {
+				ev.Result = result
+			}
+			r.progress(ev)
 			lastStatus = result.Status
 		}
 
@@ -172,6 +178,17 @@ func (c *Client) waitForJob(ctx context.Context, jobID string, r *request) (*Job
 		if err := awaitTick(ctx, jobID, ticker); err != nil {
 			return nil, err
 		}
+	}
+}
+
+// isTerminalStatus reports whether a job in status has finished, successfully
+// or not. It must list the same statuses waitForJob returns on.
+func isTerminalStatus(status string) bool {
+	switch status {
+	case "completed", "errored", "failed":
+		return true
+	default:
+		return false
 	}
 }
 

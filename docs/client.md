@@ -513,7 +513,7 @@ type Progress struct {
 	JobID     string
 	Status    string // "pending", "running", "completed", ...
 	Elapsed   time.Duration
-	Result    *JobResult // set only on the terminal event
+	Result    *JobResult // set only on the terminal event (completed, errored, or failed); nil before
 }
 ```
 

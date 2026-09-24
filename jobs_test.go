@@ -92,6 +92,47 @@ func TestWaitForJobReportsProgressOnStatusChangeOnly(t *testing.T) {
 	}
 }
 
+// TestWaitForJobProgressResultOnlyOnTerminalEvent pins Progress.Result to the
+// terminal event, so a callback can treat a non-nil Result as final. Both
+// successful and failed terminal states carry it.
+func TestWaitForJobProgressResultOnlyOnTerminalEvent(t *testing.T) {
+	for _, terminal := range []string{"completed", "errored", "failed"} {
+		t.Run(terminal, func(t *testing.T) {
+			var calls atomic.Int32
+			srv := testutil.NewServer(t, func(w http.ResponseWriter, r *http.Request) {
+				switch calls.Add(1) {
+				case 1:
+					w.Write([]byte(`{"job_id":"j1","status":"pending"}`))
+				case 2:
+					w.Write([]byte(`{"job_id":"j1","status":"running"}`))
+				default:
+					fmt.Fprintf(w, `{"job_id":"j1","status":%q}`, terminal)
+				}
+			})
+			c := mustClient(t, srv.URL, "nbt_k.v")
+
+			var events []Progress
+			c.WaitForJob(context.Background(), "j1",
+				WithPollInterval(time.Millisecond),
+				WithProgress(func(p Progress) { events = append(events, p) }),
+			)
+
+			if len(events) != 3 {
+				t.Fatalf("got %d progress events, want 3", len(events))
+			}
+			for _, p := range events[:2] {
+				if p.Result != nil {
+					t.Errorf("%s event has Result set, want nil on non-terminal events", p.Status)
+				}
+			}
+			last := events[2]
+			if last.Result == nil || last.Result.Status != terminal {
+				t.Errorf("terminal event Result = %+v, want the %s job result", last.Result, terminal)
+			}
+		})
+	}
+}
+
 // TestWaitForJobTerminalErrorStatuses covers the full three-tier message
 // precedence (data.error.message, then the top-level error string, then
 // "Unknown error") for both server spellings of a terminal failure status.
