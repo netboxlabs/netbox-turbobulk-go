@@ -7,9 +7,12 @@
 //
 // Usage:
 //
-//	go run ./run-all --url https://your-instance.cloud.netboxapp.com --token YOUR_TOKEN
+//	NETBOX_TOKEN=YOUR_TOKEN go run ./run-all --url https://your-instance.cloud.netboxapp.com
 //
-// Or set NETBOX_URL and NETBOX_TOKEN and run without flags. Must be run from
+// Or set NETBOX_URL too and run without flags. --token also works, but it
+// leaves the token in this process's argv, where ps shows it to any local
+// user. Either way, the token reaches each example through its NETBOX_TOKEN
+// environment variable, never its command line. Must be run from
 // the examples/ directory: it invokes sibling examples as "go run ./NN-name"
 // relative to the current directory, the same way a person would run them by
 // hand.
@@ -145,7 +148,8 @@ func main() {
 	}
 	fmt.Printf("\nRunning %d example(s)...\n", len(selected))
 
-	baseArgs := commonArgs(*nbURL, *token)
+	baseArgs := commonArgs(*nbURL)
+	env := envWithToken(*token)
 
 	var results []exampleResult
 	var cleanups []func()
@@ -155,13 +159,13 @@ func main() {
 		var cleanup func()
 
 		if dir == "06-gpu-datacenter-cabling" {
-			res, cleanup = runGPUDatacenter(dir, base, baseArgs)
+			res, cleanup = runGPUDatacenter(dir, base, baseArgs, env)
 		} else {
 			mainArgs, cleanupArgs := exampleArgs(dir, base)
-			res = runOne(dir, dir, append(append([]string{}, baseArgs...), mainArgs...))
+			res = runOne(dir, dir, append(append([]string{}, baseArgs...), mainArgs...), env)
 			if cleanupArgs != nil {
 				cargs := append(append([]string{}, baseArgs...), cleanupArgs...)
-				cleanup = func() { runOne(dir+" cleanup", dir, cargs) }
+				cleanup = func() { runOne(dir+" cleanup", dir, cargs, env) }
 			}
 		}
 
@@ -198,21 +202,30 @@ func clientOpts(nbURL, token string) []turbobulk.ClientOption {
 	return opts
 }
 
-// commonArgs builds the --url/--token arguments passed to every example
-// invocation, omitting a flag whose value is empty so the subprocess falls
-// back to its own inherited NETBOX_URL/NETBOX_TOKEN environment variables —
-// exec.Command inherits the parent's environment by default, so those
-// variables reach every subprocess without this program needing to set them
-// itself.
-func commonArgs(nbURL, token string) []string {
-	var args []string
-	if nbURL != "" {
-		args = append(args, "--url", nbURL)
+// commonArgs builds the --url argument passed to every example invocation,
+// omitting it when empty so the subprocess falls back to its own inherited
+// NETBOX_URL. The token is deliberately not passed as --token: runOne prints
+// every command line, and a subprocess's argv is readable by any local user
+// through ps. envWithToken carries it instead.
+func commonArgs(nbURL string) []string {
+	if nbURL == "" {
+		return nil
 	}
-	if token != "" {
-		args = append(args, "--token", token)
+	return []string{"--url", nbURL}
+}
+
+// envWithToken returns the environment for every example invocation: this
+// process's own environment with NETBOX_TOKEN set to token, which each
+// example's turbobulk.New reads when it gets no --token flag. It returns nil
+// when token is empty, so exec.Cmd inherits the environment unchanged —
+// including any NETBOX_TOKEN already set. When NETBOX_TOKEN is already set,
+// the appended entry still wins: exec.Cmd uses the last value of a
+// duplicated key.
+func envWithToken(token string) []string {
+	if token == "" {
+		return nil
 	}
-	return args
+	return append(os.Environ(), "NETBOX_TOKEN="+token)
 }
 
 // exampleArgs returns the arguments for an example's main invocation and, if
@@ -286,7 +299,7 @@ func gpuDatacenterTopology(prefix string) []string {
 // flag parsing (see 06-gpu-datacenter-cabling/main.go) only recognizes a
 // command placed before its flags reliably, since the standard flag package
 // stops parsing at the first argument that isn't a recognized flag.
-func runGPUDatacenter(dir, prefix string, baseArgs []string) (exampleResult, func()) {
+func runGPUDatacenter(dir, prefix string, baseArgs, env []string) (exampleResult, func()) {
 	topology := gpuDatacenterTopology(prefix)
 	steps := []string{"setup", "devices", "push", "status"}
 
@@ -294,7 +307,7 @@ func runGPUDatacenter(dir, prefix string, baseArgs []string) (exampleResult, fun
 	allPassed := true
 	for _, step := range steps {
 		args := commandArgs(step, baseArgs, topology)
-		r := runOne(dir+" "+step, dir, args)
+		r := runOne(dir+" "+step, dir, args, env)
 		total += r.duration
 		if r.status != "PASS" {
 			allPassed = false
@@ -307,7 +320,7 @@ func runGPUDatacenter(dir, prefix string, baseArgs []string) (exampleResult, fun
 	}
 
 	cleanup := func() {
-		runOne(dir+" teardown", dir, commandArgs("teardown", baseArgs, topology))
+		runOne(dir+" teardown", dir, commandArgs("teardown", baseArgs, topology), env)
 	}
 	return exampleResult{name: dir, status: status, duration: total}, cleanup
 }
@@ -329,7 +342,8 @@ type exampleResult struct {
 	duration time.Duration
 }
 
-// runOne runs "go run ./dir args..." as a subprocess, printing the same
+// runOne runs "go run ./dir args..." as a subprocess with environment env
+// (nil inherits this process's environment), printing the same
 // banner, command line, and combined output the Python original printed for
 // each example, then returns the outcome.
 //
@@ -338,7 +352,7 @@ type exampleResult struct {
 // stderr). This merges both into a single interleaved stream instead, via
 // CombinedOutput: simpler, and the ordering of a demo program's own output
 // was never meaningful here.
-func runOne(name, dir string, args []string) exampleResult {
+func runOne(name, dir string, args, env []string) exampleResult {
 	fmt.Printf("\n%s\n", strings.Repeat("=", 60))
 	fmt.Printf("EXAMPLE: %s\n", name)
 	fmt.Println(strings.Repeat("=", 60))
@@ -350,6 +364,7 @@ func runOne(name, dir string, args []string) exampleResult {
 
 	start := time.Now()
 	cmd := exec.CommandContext(ctx, "go", append([]string{"run", "./" + dir}, args...)...)
+	cmd.Env = env
 	out, runErr := cmd.CombinedOutput()
 	duration := time.Since(start)
 
