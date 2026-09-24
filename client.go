@@ -56,20 +56,33 @@ func New(opts ...ClientOption) (*Client, error) {
 
 	hc := cfg.httpClient
 	if hc == nil {
-		tr := http.DefaultTransport.(*http.Transport).Clone()
-		tr.ResponseHeaderTimeout = defaultResponseHeaderTimeout
-		hc = &http.Client{Transport: tr}
+		hc = &http.Client{}
+		// Only a stock transport can carry the header timeout. When the
+		// program has replaced http.DefaultTransport (httpmock does), the
+		// nil Transport keeps requests going through the replacement.
+		if tr, ok := http.DefaultTransport.(*http.Transport); ok {
+			tr = tr.Clone()
+			tr.ResponseHeaderTimeout = defaultResponseHeaderTimeout
+			hc.Transport = tr
+		}
 	} else {
 		clone := *hc
 		hc = &clone
 	}
 	if cfg.insecureSkipVerify {
-		tr, _ := hc.Transport.(*http.Transport)
-		if tr == nil {
-			tr = http.DefaultTransport.(*http.Transport).Clone()
-		} else {
-			tr = tr.Clone()
+		rt := hc.Transport
+		if rt == nil {
+			rt = http.DefaultTransport
 		}
+		tr, ok := rt.(*http.Transport)
+		if !ok {
+			// Replacing a wrapping transport would silently drop what it
+			// does, such as tracing, proxying, or retries.
+			return nil, &ValidationError{Msg: fmt.Sprintf(
+				"turbobulk: WithInsecureSkipVerify needs an *http.Transport, but the client's transport is %T; "+
+					"set InsecureSkipVerify in that transport's TLS config instead", rt)}
+		}
+		tr = tr.Clone()
 		if tr.TLSClientConfig == nil {
 			tr.TLSClientConfig = &tls.Config{}
 		}

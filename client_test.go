@@ -3,8 +3,11 @@ package turbobulk
 import (
 	"context"
 	"errors"
+	"io"
 	"net/http"
+	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/netboxlabs/netbox-turbobulk-go/internal/testutil"
@@ -124,6 +127,102 @@ func TestNewLeavesSuppliedClientTimeoutsAlone(t *testing.T) {
 	}
 	if tr := c.httpClient.Transport.(*http.Transport); tr.ResponseHeaderTimeout != 0 {
 		t.Errorf("ResponseHeaderTimeout = %v, want the supplied transport's 0", tr.ResponseHeaderTimeout)
+	}
+}
+
+// roundTripperFunc adapts a function to http.RoundTripper, standing in for a
+// wrapping transport such as otelhttp's.
+type roundTripperFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripperFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+// okResponse is a minimal 200 response with an empty JSON array body.
+func okResponse(r *http.Request) *http.Response {
+	return &http.Response{
+		StatusCode: http.StatusOK,
+		Status:     "200 OK",
+		Header:     make(http.Header),
+		Body:       io.NopCloser(strings.NewReader(`[]`)),
+		Request:    r,
+	}
+}
+
+// TestNewSurvivesReplacedDefaultTransport checks that New works when the
+// program has replaced http.DefaultTransport, as httpmock.Activate does, and
+// that requests still go through the replacement.
+func TestNewSurvivesReplacedDefaultTransport(t *testing.T) {
+	orig := http.DefaultTransport
+	t.Cleanup(func() { http.DefaultTransport = orig })
+	var calls atomic.Int32
+	http.DefaultTransport = roundTripperFunc(func(r *http.Request) (*http.Response, error) {
+		calls.Add(1)
+		return okResponse(r), nil
+	})
+
+	c := mustClient(t, "http://netbox:8080", "t")
+	if err := probe(t, c); err != nil {
+		t.Fatalf("probe: %v", err)
+	}
+	if calls.Load() != 1 {
+		t.Errorf("replacement transport saw %d requests, want 1", calls.Load())
+	}
+}
+
+func TestSuppliedClientTransportIsUsed(t *testing.T) {
+	var calls atomic.Int32
+	custom := &http.Client{Transport: roundTripperFunc(func(r *http.Request) (*http.Response, error) {
+		calls.Add(1)
+		return okResponse(r), nil
+	})}
+	c, err := New(WithBaseURL("http://netbox:8080"), WithToken("t"), WithHTTPClient(custom))
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	if err := probe(t, c); err != nil {
+		t.Fatalf("probe: %v", err)
+	}
+	if calls.Load() != 1 {
+		t.Errorf("supplied transport saw %d requests, want 1", calls.Load())
+	}
+}
+
+// TestInsecureSkipVerifyRejectsWrappedTransport checks that New refuses to
+// disable TLS verification on a transport it cannot configure, rather than
+// silently replacing it and losing whatever the wrapper did.
+func TestInsecureSkipVerifyRejectsWrappedTransport(t *testing.T) {
+	wrapped := &http.Client{Transport: roundTripperFunc(func(r *http.Request) (*http.Response, error) {
+		return okResponse(r), nil
+	})}
+	_, err := New(WithBaseURL("http://netbox:8080"), WithToken("t"),
+		WithHTTPClient(wrapped), WithInsecureSkipVerify())
+	var valErr *ValidationError
+	if !errors.As(err, &valErr) {
+		t.Fatalf("error is %T, want *ValidationError: %v", err, err)
+	}
+	if !strings.Contains(err.Error(), "WithInsecureSkipVerify") {
+		t.Errorf("error = %q, want it to name WithInsecureSkipVerify", err)
+	}
+}
+
+// TestInsecureSkipVerifyAcceptsSelfSignedCert checks that TLS verification is
+// really off, not just that the option was recorded.
+func TestInsecureSkipVerifyAcceptsSelfSignedCert(t *testing.T) {
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte(`[]`))
+	}))
+	t.Cleanup(srv.Close)
+
+	strict := mustClient(t, srv.URL, "t")
+	if err := probe(t, strict); err == nil {
+		t.Error("probe without WithInsecureSkipVerify succeeded against a self-signed certificate")
+	}
+
+	insecure, err := New(WithBaseURL(srv.URL), WithToken("t"), WithInsecureSkipVerify())
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	if err := probe(t, insecure); err != nil {
+		t.Errorf("probe with WithInsecureSkipVerify: %v", err)
 	}
 }
 

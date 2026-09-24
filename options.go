@@ -24,7 +24,8 @@ const (
 // large export download. It is generous because the upload for Load is fully
 // sent before this clock starts, and the server may take a while to store the
 // file before it answers. WithHTTPClient replaces the default client, and
-// this timeout with it.
+// this timeout with it. It is also skipped when the program has replaced
+// http.DefaultTransport with something other than an *http.Transport.
 const defaultResponseHeaderTimeout = 5 * time.Minute
 
 // request accumulates everything an option can set. Exactly one instance is
@@ -148,6 +149,8 @@ func WithToken(t string) ClientOption {
 // manually to strip the Authorization header. Its timeouts are used as they
 // are: the default client's five-minute response header timeout does not
 // apply, so a client with no timeouts can wait on a silent server forever.
+// Its transport is used as it is, unless WithInsecureSkipVerify is also given;
+// see that option for what it needs from the transport.
 func WithHTTPClient(h *http.Client) ClientOption {
 	return clientOpt(func(c *clientConfig) { c.httpClient = h })
 }
@@ -162,6 +165,12 @@ func WithHTTPClient(h *http.Client) ClientOption {
 // provider as well — a host you did not configure and may not control. This
 // matches the Python client, which passed verify_ssl to the presigned request
 // too, but it is worth knowing before enabling the option outside a lab.
+//
+// The option works on a copy of the client's *http.Transport, or of
+// http.DefaultTransport when the client has none. When that transport is some
+// other http.RoundTripper, such as an otelhttp wrapper, New returns an error
+// rather than replace it and lose what it does. In that case, set
+// InsecureSkipVerify in the TLS config of the transport the wrapper wraps.
 func WithInsecureSkipVerify() ClientOption {
 	return clientOpt(func(c *clientConfig) { c.insecureSkipVerify = true })
 }

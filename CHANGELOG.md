@@ -23,6 +23,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - A server that accepts the connection and never responds can no longer hang a call forever. The default HTTP client now waits at most five minutes for response headers. It sets no overall timeout, so long export downloads and large uploads are not cut off. The poll timeout now also bounds each status read, so it ends the wait even while a read is still waiting on the server.
+- `WithInsecureSkipVerify` combined with a `WithHTTPClient` client whose transport is not an `*http.Transport` (an otelhttp wrapper, for example) now makes `New` return an error. Before, the client's transport was silently replaced, and its tracing, proxy, or retry behavior was lost. `New` also no longer panics when the program has replaced `http.DefaultTransport`, as `httpmock.Activate` does.
 - `RESTGetAll` now terminates when the server's pagination cycles back to an offset it has already served, instead of polling that offset forever.
 - The job-failure message now has a three-tier fallback (`data.error.message`, then top-level `error`, then `"Unknown error"`) where the Python client had only one field to fall back to, producing a bare `None` in some failure shapes.
 - Example 06's teardown no longer passes an export result object where a file path was expected; the equivalent Python example crashed on every invocation of that step.
