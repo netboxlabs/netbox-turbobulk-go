@@ -253,6 +253,65 @@ func TestDownloadFollowsRedirectWithoutAuthHeader(t *testing.T) {
 	}
 }
 
+// TestDownloadPresignedRejectionIsNotAnAuthError checks that a storage
+// provider's 403 on the presigned URL is not diagnosed as a NetBox token
+// problem. The NetBox token never reaches that URL, so no token change can fix
+// it, and the provider's own error code must survive for the caller to read.
+func TestDownloadPresignedRejectionIsNotAnAuthError(t *testing.T) {
+	const s3Body = `<?xml version="1.0" encoding="UTF-8"?>` +
+		`<Error><Code>SignatureDoesNotMatch</Code><Message>Request has expired</Message></Error>`
+	storage := testutil.NewServer(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/xml")
+		w.WriteHeader(http.StatusForbidden)
+		w.Write([]byte(s3Body))
+	})
+	srv := testutil.NewServer(t, func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, storage.URL+"/bucket/file.jsonl.gz?sig=abc", http.StatusFound)
+	})
+	// A legacy (non-nbt_) token is the case that used to attach the v2 hint.
+	c := mustClient(t, srv.URL, "0123456789abcdef0123456789abcdef01234567")
+
+	out := filepath.Join(t.TempDir(), "d.jsonl.gz")
+	_, err := c.downloadExportFile(context.Background(),
+		c.apiBase()+"/jobs/123/download/", out, "jsonl")
+
+	var authErr *AuthError
+	if errors.As(err, &authErr) {
+		t.Fatalf("presigned 403 became an *AuthError: %v", err)
+	}
+	var httpErr *HTTPError
+	if !errors.As(err, &httpErr) {
+		t.Fatalf("error is %T, want *HTTPError: %v", err, err)
+	}
+	if httpErr.StatusCode != http.StatusForbidden {
+		t.Errorf("StatusCode = %d, want 403", httpErr.StatusCode)
+	}
+	if !strings.Contains(string(httpErr.Body), "SignatureDoesNotMatch") {
+		t.Errorf("Body = %q, want the provider's error code", httpErr.Body)
+	}
+	if strings.Contains(err.Error(), "nbt_") {
+		t.Errorf("error = %q, should not carry the NetBox token hint", err)
+	}
+}
+
+// TestDownloadNetBox403IsStillAnAuthError guards the other side: a 403 from
+// NetBox itself, before any redirect, is still a token problem.
+func TestDownloadNetBox403IsStillAnAuthError(t *testing.T) {
+	srv := testutil.NewServer(t, func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusForbidden)
+		w.Write([]byte(`{"detail":"Invalid token"}`))
+	})
+	c := mustClient(t, srv.URL, "nbt_k.v")
+
+	out := filepath.Join(t.TempDir(), "d.jsonl.gz")
+	_, err := c.downloadExportFile(context.Background(),
+		c.apiBase()+"/jobs/123/download/", out, "jsonl")
+	var authErr *AuthError
+	if !errors.As(err, &authErr) {
+		t.Fatalf("error is %T, want *AuthError: %v", err, err)
+	}
+}
+
 func TestDownloadDirect200WritesFile(t *testing.T) {
 	srv := testutil.NewServer(t, func(w http.ResponseWriter, r *http.Request) {
 		w.Write([]byte("local file bytes"))

@@ -156,6 +156,7 @@ func (c *Client) downloadExportFile(ctx context.Context, rawURL, outputPath, for
 		return "", err
 	}
 
+	check := c.checkResponse
 	if isRedirect(resp.StatusCode) {
 		location := resp.Header.Get("Location")
 		resp.Body.Close()
@@ -177,10 +178,11 @@ func (c *Client) downloadExportFile(ctx context.Context, rawURL, outputPath, for
 		if err != nil {
 			return "", &ConnectionError{Op: "download from presigned URL", Err: err}
 		}
+		check = checkPresignedResponse
 	}
 	defer resp.Body.Close()
 
-	if err := c.checkResponse(resp); err != nil {
+	if err := check(resp); err != nil {
 		return "", err
 	}
 
@@ -208,6 +210,20 @@ func (c *Client) downloadExportFile(ctx context.Context, rawURL, outputPath, for
 		return "", &ConnectionError{Op: "write " + dest, Err: err}
 	}
 	return dest, nil
+}
+
+// checkPresignedResponse converts a non-2xx response from a presigned storage
+// URL into *HTTPError, keeping the provider's body (for S3, an XML <Code> such
+// as SignatureDoesNotMatch). It never returns *AuthError, unlike
+// checkResponse: the NetBox token is not sent to this URL, so a 401 or 403
+// here means the provider rejected the URL itself — expired after a slow poll
+// or clock skew, for example — and no token change can fix it.
+func checkPresignedResponse(resp *http.Response) error {
+	if resp.StatusCode >= 200 && resp.StatusCode < 300 {
+		return nil
+	}
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	return &HTTPError{StatusCode: resp.StatusCode, Status: resp.Status, Body: body}
 }
 
 // isRedirect reports whether code is an HTTP redirect status.
