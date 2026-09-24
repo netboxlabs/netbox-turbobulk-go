@@ -48,7 +48,7 @@ Use `--test-data` to also test actual insert/delete operations.
 |---------|-------------|---------|---------------|
 | `01-hello-turbobulk` | Basic site insert | 10 sites | API connection, job polling |
 | `02-device-inventory` | Device bulk insert | 1,000 devices | FK resolution, tags, custom fields |
-| `03-export-transform` | ETL workflow | Existing sites | Export→transform→upsert |
+| `03-export-transform` | ETL workflow | Existing sites matching `--filter-prefix` (required); rewrites them | Export→transform→upsert |
 | `04-interface-bulk` | Interface creation | 800 interfaces | Dependency order |
 | `05-cable-connections` | Cable creation | 50 cables | CableTermination, ContentType |
 | `06-gpu-datacenter-cabling` | Full datacenter | ~35K-200K cables | Iterative design workflow |
@@ -98,6 +98,8 @@ Classic ETL workflow:
 ```bash
 go run ./03-export-transform --filter-prefix test
 ```
+
+> **Warning:** this example rewrites every site whose name starts with `--filter-prefix`. It appends ` [ETL processed]` to the description and sets the `etl_processed` and `etl_source` custom field values. `--filter-prefix` is required, so the example cannot rewrite the whole instance by accident. Use a prefix that matches only test sites. A rerun does not append the suffix a second time.
 
 ### 04 - Interface Bulk Operations
 Create interfaces for existing devices. Shows dependency loading order (devices must exist before interfaces).

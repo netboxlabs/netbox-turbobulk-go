@@ -15,10 +15,17 @@
 //
 //	go run ./03-export-transform --url https://your-instance.cloud.netboxapp.com --token YOUR_TOKEN --filter-prefix test
 //
-// Or set NETBOX_URL and NETBOX_TOKEN and run without flags.
+// Or set NETBOX_URL and NETBOX_TOKEN and omit --url/--token. --filter-prefix
+// is always required.
+//
+// This example writes to NetBox. Every site whose name starts with the prefix
+// gets " [ETL processed]" appended to its description and two custom field
+// values, etl_processed and etl_source, and is upserted back. Choose a prefix
+// that matches only test sites, such as the ones example 01 creates. A rerun
+// does not append the suffix a second time.
 //
 // Prerequisites:
-//   - Some sites must exist in NetBox
+//   - Some sites whose names start with the prefix must exist in NetBox
 //
 // This example takes --filter-prefix in addition to --url and --token, which
 // the shared runner.Flags does not carry, so it registers its own FlagSet
@@ -28,6 +35,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"os"
@@ -42,9 +50,17 @@ func main() {
 	fs := flag.NewFlagSet("export-transform", flag.ExitOnError)
 	url := fs.String("url", "", "NetBox URL (or set NETBOX_URL)")
 	token := fs.String("token", "", "API token (or set NETBOX_TOKEN)")
-	filterPrefix := fs.String("filter-prefix", "", "Only process sites with this name prefix")
+	filterPrefix := fs.String("filter-prefix", "", "Only process sites with this name prefix (required)")
 	// Parse cannot fail: ExitOnError terminates the process on a bad flag.
 	_ = fs.Parse(os.Args[1:])
+
+	// Checked before connecting, so a missing prefix fails without touching
+	// the server.
+	if err := checkFilterPrefix(*filterPrefix); err != nil {
+		fmt.Fprintf(os.Stderr, "Error: %v\n\n", err)
+		fs.Usage()
+		os.Exit(2)
+	}
 
 	c, err := runner.Client(runner.Flags{URL: *url, Token: *token})
 	if err != nil {
@@ -56,6 +72,16 @@ func main() {
 	if err := run(ctx, c, *filterPrefix); err != nil {
 		runner.Fatal(err)
 	}
+}
+
+// checkFilterPrefix rejects an empty or blank --filter-prefix. Without one,
+// the export matches every site in the instance, and the upsert rewrites all
+// of them. The Python original allowed that; this port does not.
+func checkFilterPrefix(p string) error {
+	if strings.TrimSpace(p) == "" {
+		return errors.New("--filter-prefix is required: without it, this example rewrites every site in the instance")
+	}
+	return nil
 }
 
 func run(ctx context.Context, c *turbobulk.Client, filterPrefix string) error {
@@ -181,12 +207,17 @@ func transform(row map[string]any) {
 	cf["etl_source"] = "turbobulk-example"
 	row["custom_field_data"] = cf
 
-	// 2b. Update descriptions.
+	// 2b. Update descriptions. A description that already carries the marker
+	// is left alone, so rerunning the example does not grow it by another
+	// suffix each time until it exceeds the field's max_length.
+	const marker = "[ETL processed]"
 	desc, _ := row["description"].(string)
-	if desc != "" {
-		row["description"] = desc + " [ETL processed]"
-	} else {
-		row["description"] = "[ETL processed]"
+	switch {
+	case strings.HasSuffix(desc, marker):
+	case desc != "":
+		row["description"] = desc + " " + marker
+	default:
+		row["description"] = marker
 	}
 
 	// 2c. Could also: change status, add tags, modify other fields.
