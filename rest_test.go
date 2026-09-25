@@ -306,7 +306,7 @@ func TestRESTGetAllDoesNotMutateCallerParams(t *testing.T) {
 	}
 }
 
-func TestContentTypeIDReturnsFirstMatch(t *testing.T) {
+func TestContentTypeIDReturnsMatch(t *testing.T) {
 	srv := testutil.NewServer(t, func(w http.ResponseWriter, r *http.Request) {
 		w.Write([]byte(`{"results":[{"id":42,"app_label":"dcim","model":"interface"}]}`))
 	})
@@ -347,6 +347,49 @@ func TestContentTypeIDNotFound(t *testing.T) {
 	}
 }
 
+// TestContentTypeIDRejectsMismatchedResponse guards against version skew. DRF
+// silently ignores unknown query params, so if NetBox renames the app_label
+// or model filter, the endpoint returns an unfiltered page. Trusting
+// results[0] would then hand back some other model's id (admin.logentry, say),
+// which would be bulk-written into termination_type_id on cables.
+func TestContentTypeIDRejectsMismatchedResponse(t *testing.T) {
+	tests := []struct {
+		name string
+		body string
+	}{
+		{"filters ignored, unfiltered page returned",
+			`{"count": 3, "results": [{"id": 1, "app_label": "admin", "model": "logentry"}, {"id": 2, "app_label": "auth", "model": "group"}, {"id": 42, "app_label": "dcim", "model": "interface"}]}`},
+		{"more than one result, first one matches",
+			`{"count": 2, "results": [{"id": 42, "app_label": "dcim", "model": "interface"}, {"id": 7, "app_label": "dcim", "model": "site"}]}`},
+		{"single result with wrong app_label",
+			`{"count": 1, "results": [{"id": 1, "app_label": "admin", "model": "interface"}]}`},
+		{"single result with wrong model",
+			`{"count": 1, "results": [{"id": 1, "app_label": "dcim", "model": "logentry"}]}`},
+		{"single result missing app_label and model",
+			`{"count": 1, "results": [{"id": 42}]}`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			srv := testutil.NewServer(t, func(w http.ResponseWriter, r *http.Request) {
+				w.Write([]byte(tt.body))
+			})
+			c := mustClient(t, srv.URL, "nbt_k.v")
+
+			got, err := c.ContentTypeID(context.Background(), "dcim", "interface")
+			if err == nil {
+				t.Fatalf("ContentTypeID succeeded with a mismatched response, got id %d", got)
+			}
+			var verr *ValidationError
+			if !errors.As(err, &verr) {
+				t.Errorf("error is %T, want *ValidationError: %v", err, err)
+			}
+			if !strings.Contains(err.Error(), "dcim.interface") {
+				t.Errorf("error = %q, want it to name the requested type", err)
+			}
+		})
+	}
+}
+
 func TestContentTypeIDMalformedResponses(t *testing.T) {
 	tests := []struct {
 		name string
@@ -356,7 +399,7 @@ func TestContentTypeIDMalformedResponses(t *testing.T) {
 		{"results not an array", `{"results": "oops"}`},
 		{"result element not an object", `{"results": [42]}`},
 		{"id missing from result", `{"results": [{"app_label": "dcim", "model": "interface"}]}`},
-		{"id not numeric", `{"results": [{"id": "abc"}]}`},
+		{"id not numeric", `{"results": [{"id": "abc", "app_label": "dcim", "model": "interface"}]}`},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

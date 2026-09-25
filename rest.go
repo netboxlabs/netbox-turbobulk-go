@@ -110,6 +110,14 @@ func restGetAllError(endpoint, offset, reason string) error {
 // foreign keys such as CableTermination.termination_type require. NetBox
 // returns the id as a JSON number, which decodes as float64, not int; the id
 // is converted explicitly rather than asserted as int.
+//
+// The response must hold exactly one result, and that result's app_label and
+// model must match the request; otherwise ContentTypeID fails with a
+// *ValidationError. DRF silently ignores query params it does not recognize,
+// so if NetBox renames a filter (it already moved this endpoint once, from
+// /api/extras/content-types/ in 4.1), the server returns an unfiltered page.
+// Trusting its first row would return another model's id, which callers
+// then bulk-write into termination_type_id.
 func (c *Client) ContentTypeID(ctx context.Context, appLabel, model string) (int, error) {
 	page, err := c.RESTGet(ctx, "/api/core/object-types/", url.Values{
 		"app_label": {appLabel},
@@ -125,9 +133,21 @@ func (c *Client) ContentTypeID(ctx context.Context, appLabel, model string) (int
 			Msg: fmt.Sprintf("turbobulk: ContentType not found: %s.%s", appLabel, model),
 		}
 	}
+	if len(results) != 1 {
+		return 0, &ValidationError{
+			Msg: fmt.Sprintf("turbobulk: object-types lookup for %s.%s returned %d results, want 1; the server may have ignored the app_label/model filters", appLabel, model, len(results)),
+		}
+	}
 	first, ok := results[0].(map[string]any)
 	if !ok {
 		return 0, &ValidationError{Msg: "turbobulk: malformed object-types response"}
+	}
+	gotApp, _ := first["app_label"].(string)
+	gotModel, _ := first["model"].(string)
+	if gotApp != appLabel || gotModel != model {
+		return 0, &ValidationError{
+			Msg: fmt.Sprintf("turbobulk: object-types lookup for %s.%s returned %q.%q; the server may have ignored the app_label/model filters", appLabel, model, gotApp, gotModel),
+		}
 	}
 	id, ok := first["id"].(float64)
 	if !ok {

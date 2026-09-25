@@ -299,6 +299,8 @@ func (c *Client) ContentTypeID(ctx context.Context, appLabel, model string) (int
 
 Resolves a model's ContentType primary key, which generic foreign keys such as `CableTermination.termination_type` require.
 
+The response must hold exactly one result, and its `app_label` and `model` must match the request. Otherwise `ContentTypeID` returns a `*ValidationError`. This catches a NetBox version that ignores the filter params and returns an unfiltered page.
+
 ```go
 ctID, err := c.ContentTypeID(ctx, "dcim", "device")
 if err != nil {
