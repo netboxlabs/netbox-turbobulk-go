@@ -51,7 +51,6 @@ import (
 	"fmt"
 	"net/url"
 	"os"
-	"strconv"
 	"strings"
 	"time"
 
@@ -325,7 +324,7 @@ func cmdDevices(ctx context.Context, c *turbobulk.Client, cfg topology.Config) e
 	deviceRoleIDs := idsByKey(roleRows, "slug")
 	fmt.Printf("  Found %d device roles\n", len(deviceRoleIDs))
 
-	fmt.Printf("\nGenerating %s devices...\n", comma(cfg.TotalDevices()))
+	fmt.Printf("\nGenerating %s devices...\n", runner.Comma(cfg.TotalDevices()))
 	deviceData := cfg.Devices(siteID, deviceTypeIDs, deviceRoleIDs)
 
 	devicePath := runner.TempPath("gpu_dc_devices.parquet")
@@ -341,7 +340,7 @@ func cmdDevices(ctx context.Context, c *turbobulk.Client, cfg topology.Config) e
 	}
 	duration := time.Since(start)
 	rows := rowsAffected(result)
-	fmt.Printf("  Loaded %s devices in %.1fs (%.0f devices/sec)\n", comma(rows), duration.Seconds(), perSecond(rows, duration))
+	fmt.Printf("  Loaded %s devices in %.1fs (%.0f devices/sec)\n", runner.Comma(rows), duration.Seconds(), perSecond(rows, duration))
 
 	// Device IDs for interface generation.
 	fmt.Println("\nFetching device IDs...")
@@ -350,13 +349,13 @@ func cmdDevices(ctx context.Context, c *turbobulk.Client, cfg topology.Config) e
 		return err
 	}
 	deviceIDMap := idsByKey(deviceRows, "name")
-	fmt.Printf("  Found %s devices\n", comma(len(deviceIDMap)))
+	fmt.Printf("  Found %s devices\n", runner.Comma(len(deviceIDMap)))
 
 	// Interfaces.
 	fmt.Println("\nGenerating interfaces...")
 	interfaceData := cfg.Interfaces(deviceIDMap)
 	totalInterfaces := len(interfaceData["device_id"])
-	fmt.Printf("  Generated %s interfaces\n", comma(totalInterfaces))
+	fmt.Printf("  Generated %s interfaces\n", runner.Comma(totalInterfaces))
 
 	interfacePath := runner.TempPath("gpu_dc_interfaces.parquet")
 	if err := parquetutil.Create(interfaceData, interfacePath); err != nil {
@@ -371,7 +370,7 @@ func cmdDevices(ctx context.Context, c *turbobulk.Client, cfg topology.Config) e
 	}
 	duration = time.Since(start)
 	rows = rowsAffected(result)
-	fmt.Printf("  Loaded %s interfaces in %.1fs (%.0f interfaces/sec)\n", comma(rows), duration.Seconds(), perSecond(rows, duration))
+	fmt.Printf("  Loaded %s interfaces in %.1fs (%.0f interfaces/sec)\n", runner.Comma(rows), duration.Seconds(), perSecond(rows, duration))
 
 	fmt.Println("\nDevices and interfaces created!")
 	return nil
@@ -389,7 +388,7 @@ func cmdPush(ctx context.Context, c *turbobulk.Client, cfg topology.Config) erro
 		return err
 	}
 	interfaceMap := interfaceIDMap(ifaceRows)
-	fmt.Printf("  Found %s interfaces\n", comma(len(interfaceMap)))
+	fmt.Printf("  Found %s interfaces\n", runner.Comma(len(interfaceMap)))
 
 	if len(interfaceMap) == 0 {
 		fmt.Println("No interfaces found. Run 'devices' first.")
@@ -407,8 +406,8 @@ func cmdPush(ctx context.Context, c *turbobulk.Client, cfg topology.Config) erro
 	if err != nil {
 		return err
 	}
-	fmt.Printf("  Generated %s cables\n", comma(len(cables["label"])))
-	fmt.Printf("  Generated %s termination records\n", comma(len(terminations["cable_id"])))
+	fmt.Printf("  Generated %s cables\n", runner.Comma(len(cables["label"])))
+	fmt.Printf("  Generated %s termination records\n", runner.Comma(len(terminations["cable_id"])))
 
 	// A cable whose interfaces are missing from NetBox loads with no
 	// terminations and shows as unconnected. Refuse the push while nothing
@@ -431,7 +430,7 @@ func cmdPush(ctx context.Context, c *turbobulk.Client, cfg topology.Config) erro
 	}
 	duration := time.Since(start)
 	rows := rowsAffected(result)
-	fmt.Printf("  Loaded %s cables in %.1fs (%.0f cables/sec)\n", comma(rows), duration.Seconds(), perSecond(rows, duration))
+	fmt.Printf("  Loaded %s cables in %.1fs (%.0f cables/sec)\n", runner.Comma(rows), duration.Seconds(), perSecond(rows, duration))
 
 	if err := checkLoadedRows("cable", len(cables["label"]), result); err != nil {
 		return err
@@ -459,7 +458,7 @@ func cmdPush(ctx context.Context, c *turbobulk.Client, cfg topology.Config) erro
 		return err
 	}
 	labelToID := labelIDMap(cableExport)
-	fmt.Printf("  Retrieved %s cable IDs\n", comma(len(labelToID)))
+	fmt.Printf("  Retrieved %s cable IDs\n", runner.Comma(len(labelToID)))
 
 	// A cable missing from the export gets no ID, and
 	// UpdateTerminationsWithCableIDs drops its termination rows. The cable
@@ -472,7 +471,7 @@ func cmdPush(ctx context.Context, c *turbobulk.Client, cfg topology.Config) erro
 	// Update terminations with cable IDs.
 	fmt.Println("\nUpdating terminations with cable IDs...")
 	updatedTerminations := topology.UpdateTerminationsWithCableIDs(terminations, labelToID)
-	fmt.Printf("  Prepared %s termination records\n", comma(len(updatedTerminations["cable_id"])))
+	fmt.Printf("  Prepared %s termination records\n", runner.Comma(len(updatedTerminations["cable_id"])))
 
 	// Load terminations.
 	fmt.Println("\nLoading cable terminations...")
@@ -488,7 +487,7 @@ func cmdPush(ctx context.Context, c *turbobulk.Client, cfg topology.Config) erro
 	}
 	duration = time.Since(start)
 	rows = rowsAffected(result)
-	fmt.Printf("  Loaded %s terminations in %.1fs (%.0f terminations/sec)\n", comma(rows), duration.Seconds(), perSecond(rows, duration))
+	fmt.Printf("  Loaded %s terminations in %.1fs (%.0f terminations/sec)\n", runner.Comma(rows), duration.Seconds(), perSecond(rows, duration))
 
 	if err := checkLoadedRows("cable termination", len(updatedTerminations["cable_id"]), result); err != nil {
 		return err
@@ -496,8 +495,8 @@ func cmdPush(ctx context.Context, c *turbobulk.Client, cfg topology.Config) erro
 
 	fmt.Println()
 	runner.Section(os.Stdout, "CABLE DESIGN PUSHED!")
-	fmt.Printf("Cables:       %s\n", comma(len(cables["label"])))
-	fmt.Printf("Terminations: %s (2 per cable)\n", comma(len(updatedTerminations["cable_id"])))
+	fmt.Printf("Cables:       %s\n", runner.Comma(len(cables["label"])))
+	fmt.Printf("Terminations: %s (2 per cable)\n", runner.Comma(len(updatedTerminations["cable_id"])))
 	fmt.Printf("\nView cables at: %s/dcim/cables/?label__startswith=%s\n", c.BaseURL, cfg.Prefix)
 	return nil
 }
@@ -517,14 +516,14 @@ func cmdStatus(ctx context.Context, c *turbobulk.Client, cfg topology.Config) er
 
 	fmt.Printf("\nCable Design Status: %s\n", cfg.Prefix)
 	fmt.Println(strings.Repeat("=", 40))
-	fmt.Printf("Current cables:  %s\n", comma(current))
-	fmt.Printf("Target cables:   %s\n", comma(cfg.EstimatedCables()))
+	fmt.Printf("Current cables:  %s\n", runner.Comma(current))
+	fmt.Printf("Target cables:   %s\n", runner.Comma(cfg.EstimatedCables()))
 
 	switch {
 	case current == 0:
 		fmt.Println("\nNo cables found. Run 'push' to create cables.")
 	case current < cfg.EstimatedCables():
-		fmt.Printf("\nMissing %s cables.\n", comma(cfg.EstimatedCables()-current))
+		fmt.Printf("\nMissing %s cables.\n", runner.Comma(cfg.EstimatedCables()-current))
 	default:
 		fmt.Println("\nCable design complete!")
 	}
@@ -546,7 +545,7 @@ func cmdDelete(ctx context.Context, c *turbobulk.Client, cfg topology.Config) er
 		fmt.Println("No cables found to delete.")
 		return nil
 	}
-	fmt.Printf("Found %s cables to delete\n", comma(len(cableIDs)))
+	fmt.Printf("Found %s cables to delete\n", runner.Comma(len(cableIDs)))
 
 	// Cable terminations first: they reference cables via FK.
 	fmt.Println("\nFetching cable terminations...")
@@ -558,7 +557,7 @@ func cmdDelete(ctx context.Context, c *turbobulk.Client, cfg topology.Config) er
 	}
 
 	if len(termIDs) > 0 {
-		fmt.Printf("Found %s terminations to delete\n", comma(len(termIDs)))
+		fmt.Printf("Found %s terminations to delete\n", runner.Comma(len(termIDs)))
 		termDeletePath := runner.TempPath("gpu_dc_delete_term_ids.parquet")
 		if err := parquetutil.CreatePK(termIDs, termDeletePath); err != nil {
 			return err
@@ -571,7 +570,7 @@ func cmdDelete(ctx context.Context, c *turbobulk.Client, cfg topology.Config) er
 			return err
 		}
 		duration := time.Since(start)
-		fmt.Printf("  Deleted %s terminations in %.1fs\n", comma(rowsAffected(result)), duration.Seconds())
+		fmt.Printf("  Deleted %s terminations in %.1fs\n", runner.Comma(rowsAffected(result)), duration.Seconds())
 	}
 
 	deletePath := runner.TempPath("gpu_dc_delete_ids.parquet")
@@ -586,7 +585,7 @@ func cmdDelete(ctx context.Context, c *turbobulk.Client, cfg topology.Config) er
 		return err
 	}
 	duration := time.Since(start)
-	fmt.Printf("  Deleted %s cables in %.1fs\n", comma(rowsAffected(result)), duration.Seconds())
+	fmt.Printf("  Deleted %s cables in %.1fs\n", runner.Comma(rowsAffected(result)), duration.Seconds())
 
 	fmt.Println("\nCables deleted. Ready for new design push.")
 	return nil
@@ -621,7 +620,7 @@ func cmdTeardown(ctx context.Context, c *turbobulk.Client, cfg topology.Config) 
 		if err != nil {
 			return err
 		}
-		fmt.Printf("   Deleted %s interfaces\n", comma(rowsAffected(result)))
+		fmt.Printf("   Deleted %s interfaces\n", runner.Comma(rowsAffected(result)))
 	} else {
 		fmt.Println("   No interfaces to delete")
 	}
@@ -642,7 +641,7 @@ func cmdTeardown(ctx context.Context, c *turbobulk.Client, cfg topology.Config) 
 		if err != nil {
 			return err
 		}
-		fmt.Printf("   Deleted %s devices\n", comma(rowsAffected(result)))
+		fmt.Printf("   Deleted %s devices\n", runner.Comma(rowsAffected(result)))
 	} else {
 		fmt.Println("   No devices to delete")
 	}
@@ -795,7 +794,7 @@ func checkLoadedRows(objectType string, submitted int, result *turbobulk.JobResu
 	}
 	if loaded := result.Data.RowsAffected; loaded < submitted {
 		return fmt.Errorf("submitted %s %s rows but NetBox reported %s written: %s missing",
-			comma(submitted), objectType, comma(loaded), comma(submitted-loaded))
+			runner.Comma(submitted), objectType, runner.Comma(loaded), runner.Comma(submitted-loaded))
 	}
 	return nil
 }
@@ -819,7 +818,7 @@ func checkCableIDCoverage(labels []any, labelToID map[string]int) error {
 		return nil
 	}
 	return fmt.Errorf("%s of %s loaded cables came back from the export with no ID (e.g. %s)",
-		comma(missing), comma(len(labels)), strings.Join(examples, ", "))
+		runner.Comma(missing), runner.Comma(len(labels)), strings.Join(examples, ", "))
 }
 
 func rowsAffected(result *turbobulk.JobResult) int {
@@ -836,28 +835,4 @@ func rowsAffected(result *turbobulk.JobResult) int {
 // DurationSeconds.
 func perSecond(rows int, d time.Duration) float64 {
 	return float64(rows) / d.Seconds()
-}
-
-// comma formats n with thousands separators, e.g. 34816 -> "34,816",
-// matching Python's f"{n:,}" format spec used throughout the source. This
-// duplicates topology's own private comma helper, which is not exported.
-func comma(n int) string {
-	neg := n < 0
-	if neg {
-		n = -n
-	}
-	s := strconv.Itoa(n)
-
-	var parts []string
-	for len(s) > 3 {
-		parts = append([]string{s[len(s)-3:]}, parts...)
-		s = s[:len(s)-3]
-	}
-	parts = append([]string{s}, parts...)
-
-	result := strings.Join(parts, ",")
-	if neg {
-		result = "-" + result
-	}
-	return result
 }

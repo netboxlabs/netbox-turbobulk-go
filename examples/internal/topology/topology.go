@@ -10,8 +10,9 @@ package topology
 
 import (
 	"fmt"
-	"strconv"
 	"strings"
+
+	"github.com/netboxlabs/netbox-turbobulk-go/examples/internal/runner"
 )
 
 // Config describes a spine-leaf GPU cluster.
@@ -630,7 +631,7 @@ func CheckTerminationCoverage(cables, terminations map[string][]any) error {
 	return fmt.Errorf(
 		"%s of %s cables have no termination pair (e.g. %s): the interfaces they "+
 			"terminate on are missing, so these cables would load unconnected",
-		comma(short), comma(len(cables["label"])), strings.Join(examples, ", "))
+		runner.Comma(short), runner.Comma(len(cables["label"])), strings.Join(examples, ", "))
 }
 
 // UpdateTerminationsWithCableIDs updates termination records with actual
@@ -665,29 +666,6 @@ func UpdateTerminationsWithCableIDs(terminations map[string][]any, labelToID map
 	return updated
 }
 
-// comma formats n with thousands separators, e.g. 34816 -> "34,816". Go's
-// fmt package has no equivalent to Python's "{:,}" verb.
-func comma(n int) string {
-	neg := n < 0
-	if neg {
-		n = -n
-	}
-	s := strconv.Itoa(n)
-
-	var parts []string
-	for len(s) > 3 {
-		parts = append([]string{s[len(s)-3:]}, parts...)
-		s = s[:len(s)-3]
-	}
-	parts = append([]string{s}, parts...)
-
-	result := strings.Join(parts, ",")
-	if neg {
-		result = "-" + result
-	}
-	return result
-}
-
 // Summary returns a human-readable topology summary string.
 func (c Config) Summary() string {
 	sep := strings.Repeat("=", 50)
@@ -711,7 +689,7 @@ Estimated cables:    %s
 		c.TotalGPUServers(), c.GPUServersPerLeaf,
 		c.NICsPerGPUServer,
 		sep,
-		comma(c.TotalDevices()),
-		comma(c.EstimatedCables()),
+		runner.Comma(c.TotalDevices()),
+		runner.Comma(c.EstimatedCables()),
 	)
 }

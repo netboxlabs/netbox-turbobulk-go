@@ -34,7 +34,6 @@ import (
 	"math"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"time"
 
@@ -91,7 +90,7 @@ func main() {
 func run(ctx context.Context, c *turbobulk.Client, count int, prefix string, skipCleanup bool) error {
 	fmt.Println()
 	fmt.Println(strings.Repeat("=", 70))
-	fmt.Printf("FORMAT COMPARISON: JSONL vs Parquet (%s rows)\n", comma(int64(count)))
+	fmt.Printf("FORMAT COMPARISON: JSONL vs Parquet (%s rows)\n", runner.Comma(int64(count)))
 	fmt.Println(strings.Repeat("=", 70))
 	fmt.Println()
 
@@ -113,7 +112,7 @@ func run(ctx context.Context, c *turbobulk.Client, count int, prefix string, ski
 		return err
 	}
 	fmt.Printf("File: %s\n", filepath.Base(jsonlPath))
-	fmt.Printf("Size: %s bytes (%.1f KB)\n", comma(jsonlSize), float64(jsonlSize)/1024)
+	fmt.Printf("Size: %s bytes (%.1f KB)\n", runner.Comma(jsonlSize), float64(jsonlSize)/1024)
 
 	fmt.Println("Loading JSONL data...")
 	start := time.Now()
@@ -184,7 +183,7 @@ func run(ctx context.Context, c *turbobulk.Client, count int, prefix string, ski
 		return err
 	}
 	fmt.Printf("File: %s\n", filepath.Base(parquetPath))
-	fmt.Printf("Size: %s bytes (%.1f KB)\n", comma(parquetSize), float64(parquetSize)/1024)
+	fmt.Printf("Size: %s bytes (%.1f KB)\n", runner.Comma(parquetSize), float64(parquetSize)/1024)
 
 	fmt.Println("Loading Parquet data...")
 	start = time.Now()
@@ -203,7 +202,7 @@ func run(ctx context.Context, c *turbobulk.Client, count int, prefix string, ski
 	fmt.Println(strings.Repeat("=", 70))
 	fmt.Printf("%-25s %-20s %-20s\n", "Metric", "JSONL (gzip)", "Parquet")
 	fmt.Println(strings.Repeat("-", 65))
-	fmt.Printf("%-25s %s bytes%-8s %s bytes\n", "File size", comma(jsonlSize), "", comma(parquetSize))
+	fmt.Printf("%-25s %s bytes%-8s %s bytes\n", "File size", runner.Comma(jsonlSize), "", runner.Comma(parquetSize))
 
 	if parquetSize > 0 {
 		ratio := float64(jsonlSize) / float64(parquetSize)
@@ -313,30 +312,5 @@ func fileSize(path string) (int64, error) {
 // commaFloat0 formats f rounded to the nearest integer with thousands
 // separators, matching Python's f"{f:,.0f}" format spec.
 func commaFloat0(f float64) string {
-	return comma(int64(math.Round(f)))
-}
-
-// comma formats n with thousands separators, e.g. 34816 -> "34,816",
-// matching Python's f"{n:,}" format spec used throughout the source. This
-// duplicates example 06's own private comma helper (there over int), which is
-// not exported.
-func comma(n int64) string {
-	neg := n < 0
-	if neg {
-		n = -n
-	}
-	s := strconv.FormatInt(n, 10)
-
-	var parts []string
-	for len(s) > 3 {
-		parts = append([]string{s[len(s)-3:]}, parts...)
-		s = s[:len(s)-3]
-	}
-	parts = append([]string{s}, parts...)
-
-	result := strings.Join(parts, ",")
-	if neg {
-		result = "-" + result
-	}
-	return result
+	return runner.Comma(int64(math.Round(f)))
 }

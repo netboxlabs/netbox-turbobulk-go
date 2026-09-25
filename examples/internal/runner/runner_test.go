@@ -3,6 +3,7 @@ package runner
 import (
 	"bytes"
 	"errors"
+	"math"
 	"os"
 	"os/exec"
 	"strings"
@@ -297,5 +298,30 @@ func TestFatalJobFailedNilDataError(t *testing.T) {
 	}
 	if strings.Contains(stderr, "Details:") {
 		t.Errorf("stderr = %q, want no Details line when Data.Error is nil", stderr)
+	}
+}
+
+func TestComma(t *testing.T) {
+	cases := []struct {
+		n    int64
+		want string
+	}{
+		{0, "0"},
+		{7, "7"},
+		{999, "999"},
+		{1000, "1,000"},
+		{34816, "34,816"},
+		{1234567, "1,234,567"},
+		{-1234, "-1,234"},
+		{-999, "-999"},
+		{math.MinInt64, "-9,223,372,036,854,775,808"},
+	}
+	for _, c := range cases {
+		if got := Comma(c.n); got != c.want {
+			t.Errorf("Comma(%d) = %q, want %q", c.n, got, c.want)
+		}
+	}
+	if got := Comma(34816); got != "34,816" {
+		t.Errorf("Comma(int 34816) = %q", got)
 	}
 }
