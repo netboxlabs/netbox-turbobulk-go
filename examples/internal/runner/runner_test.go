@@ -335,3 +335,12 @@ func TestDuration(t *testing.T) {
 		t.Errorf("Duration(1.25) = %q", got)
 	}
 }
+
+func TestOptionsOmitsEmptyValues(t *testing.T) {
+	if got := len(Options("", "")); got != 0 {
+		t.Errorf("len(Options(\"\", \"\")) = %d, want 0 so New falls back to the environment", got)
+	}
+	if got := len(Options("http://nb:8080", "tok")); got != 2 {
+		t.Errorf("len(Options(url, token)) = %d, want 2", got)
+	}
+}

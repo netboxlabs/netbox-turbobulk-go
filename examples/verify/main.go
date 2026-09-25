@@ -64,7 +64,7 @@ func main() {
 	fmt.Println(strings.Repeat("=", 40))
 	fmt.Println()
 
-	c, err := turbobulk.New(clientOpts(*nbURL, *token)...)
+	c, err := turbobulk.New(runner.Options(*nbURL, *token)...)
 	if err != nil {
 		fmt.Printf("Configuration error: %v\n", err)
 		fmt.Println()
@@ -111,20 +111,6 @@ func main() {
 	}
 	fmt.Printf("%d/%d checks passed. Please resolve the issues above.\n", passed, total)
 	os.Exit(1)
-}
-
-// clientOpts builds the ClientOption slice for turbobulk.New, omitting
-// WithBaseURL/WithToken when the corresponding flag is empty so New falls
-// back to NETBOX_URL/NETBOX_TOKEN.
-func clientOpts(nbURL, token string) []turbobulk.ClientOption {
-	var opts []turbobulk.ClientOption
-	if nbURL != "" {
-		opts = append(opts, turbobulk.WithBaseURL(nbURL))
-	}
-	if token != "" {
-		opts = append(opts, turbobulk.WithToken(token))
-	}
-	return opts
 }
 
 // checkMark returns the pass/fail marker printed at the start of every

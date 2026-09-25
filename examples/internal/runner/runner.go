@@ -50,16 +50,23 @@ func Parse(name string, args []string) Flags {
 // NETBOX_URL and NETBOX_TOKEN environment variables, with progress printed to
 // stdout the way the Python examples printed it.
 func Client(f Flags) (*turbobulk.Client, error) {
-	opts := []turbobulk.ClientOption{
-		turbobulk.WithProgress(turbobulk.LogProgress(os.Stdout)),
-	}
-	if f.URL != "" {
-		opts = append(opts, turbobulk.WithBaseURL(f.URL))
-	}
-	if f.Token != "" {
-		opts = append(opts, turbobulk.WithToken(f.Token))
-	}
+	opts := append(Options(f.URL, f.Token), turbobulk.WithProgress(turbobulk.LogProgress(os.Stdout)))
 	return turbobulk.New(opts...)
+}
+
+// Options builds the connection options for turbobulk.New, omitting
+// WithBaseURL and WithToken when url or token is empty so New falls back to
+// NETBOX_URL and NETBOX_TOKEN. Programs that want a client without Client's
+// progress logging pass these to turbobulk.New directly.
+func Options(url, token string) []turbobulk.ClientOption {
+	var opts []turbobulk.ClientOption
+	if url != "" {
+		opts = append(opts, turbobulk.WithBaseURL(url))
+	}
+	if token != "" {
+		opts = append(opts, turbobulk.WithToken(token))
+	}
+	return opts
 }
 
 // Section writes a titled banner, reproducing the examples' 60-character rules.

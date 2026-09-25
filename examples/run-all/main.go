@@ -122,7 +122,7 @@ func main() {
 	// Parse cannot fail: ExitOnError terminates the process on a bad flag.
 	_ = fs.Parse(os.Args[1:])
 
-	c, err := turbobulk.New(clientOpts(*nbURL, *token)...)
+	c, err := turbobulk.New(runner.Options(*nbURL, *token)...)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
 		os.Exit(1)
@@ -186,20 +186,6 @@ func main() {
 		os.Exit(0)
 	}
 	os.Exit(1)
-}
-
-// clientOpts builds the ClientOption slice for turbobulk.New, omitting
-// WithBaseURL/WithToken when the corresponding flag is empty so New falls
-// back to NETBOX_URL/NETBOX_TOKEN.
-func clientOpts(nbURL, token string) []turbobulk.ClientOption {
-	var opts []turbobulk.ClientOption
-	if nbURL != "" {
-		opts = append(opts, turbobulk.WithBaseURL(nbURL))
-	}
-	if token != "" {
-		opts = append(opts, turbobulk.WithToken(token))
-	}
-	return opts
 }
 
 // commonArgs builds the --url argument passed to every example invocation,
