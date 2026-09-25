@@ -34,7 +34,6 @@ import (
 	"fmt"
 	"net/url"
 	"os"
-	"strconv"
 	"strings"
 	"time"
 
@@ -202,7 +201,7 @@ func exampleWithHooks(ctx context.Context, c *turbobulk.Client, siteID int, pref
 	// requested above, rather than by ranging over result.Data.PostHooks
 	// directly — Go map iteration order is randomized, and the Python
 	// original's dict preserved the order the server's JSON response used.
-	fmt.Printf("  Inserted: %s rows\n", insertedRows(result))
+	fmt.Printf("  Inserted: %s rows\n", runner.Count(result, runner.Data(result).RowsInserted))
 	fmt.Println("  Hook results:")
 	for _, hookName := range []string{"fix_denormalized", "rebuild_search_index", "fix_counters"} {
 		status := "FAILED"
@@ -259,7 +258,7 @@ func exampleWithoutHooks(ctx context.Context, c *turbobulk.Client, siteID int, p
 
 	elapsed := time.Since(start).Seconds()
 
-	fmt.Printf("  Inserted: %s rows in %.2fs\n", insertedRows(result), elapsed)
+	fmt.Printf("  Inserted: %s rows in %.2fs\n", runner.Count(result, runner.Data(result).RowsInserted), elapsed)
 	fmt.Println("  Note: Search index NOT updated - objects won't appear in search")
 	fmt.Println("  Run './manage.py reindex --lazy' to rebuild search index")
 
@@ -369,7 +368,7 @@ func cleanup(ctx context.Context, c *turbobulk.Client, prefix string) error {
 		if err != nil {
 			return err
 		}
-		fmt.Printf("  Deleted %d devices\n", deletedRows(result))
+		fmt.Printf("  Deleted %d devices\n", runner.Data(result).RowsDeleted)
 	}
 
 	// Delete sites
@@ -383,7 +382,7 @@ func cleanup(ctx context.Context, c *turbobulk.Client, prefix string) error {
 		if err != nil {
 			return err
 		}
-		fmt.Printf("  Deleted %d sites\n", deletedRows(result))
+		fmt.Printf("  Deleted %d sites\n", runner.Data(result).RowsDeleted)
 	}
 
 	if len(siteIDs) == 0 && len(deviceIDs) == 0 {
@@ -403,24 +402,4 @@ func ids(rows []map[string]any) []int {
 		}
 	}
 	return out
-}
-
-// insertedRows reports how many rows a load job inserted, or "N/A" if the
-// job result carries no data payload, matching the Python original's
-// dict.get(..., 'N/A') fallback.
-func insertedRows(result *turbobulk.JobResult) string {
-	if result.Data == nil {
-		return "N/A"
-	}
-	return strconv.Itoa(result.Data.RowsInserted)
-}
-
-// deletedRows reports how many rows a delete job removed, defaulting to 0
-// when the job result carries no data payload, matching the Python
-// original's dict.get(..., 0) fallback.
-func deletedRows(result *turbobulk.JobResult) int {
-	if result.Data == nil {
-		return 0
-	}
-	return result.Data.RowsDeleted
 }

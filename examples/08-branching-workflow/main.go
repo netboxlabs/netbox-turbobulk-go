@@ -429,7 +429,7 @@ func bulkInsertToBranch(ctx context.Context, c *turbobulk.Client, name string, r
 		return nil, err
 	}
 
-	fmt.Printf("  Inserted: %s rows\n", insertedRows(result))
+	fmt.Printf("  Inserted: %s rows\n", runner.Count(result, runner.Data(result).RowsInserted))
 	fmt.Printf("  Changelogs created: %s\n", changelogsCreated(result))
 
 	return deviceNames, nil
@@ -536,7 +536,7 @@ func bulkUpsertInBranch(ctx context.Context, c *turbobulk.Client, branch map[str
 		return err
 	}
 
-	fmt.Printf("  Upserted: %s rows\n", insertedRows(result))
+	fmt.Printf("  Upserted: %s rows\n", runner.Count(result, runner.Data(result).RowsInserted))
 	fmt.Printf("  Changelogs created: %s\n", changelogsCreated(result))
 	return nil
 }
@@ -579,7 +579,7 @@ func bulkDeleteInBranch(ctx context.Context, c *turbobulk.Client, branch map[str
 		return err
 	}
 
-	fmt.Printf("  Deleted: %s rows\n", deletedRows(result))
+	fmt.Printf("  Deleted: %s rows\n", runner.Count(result, runner.Data(result).RowsDeleted))
 	fmt.Printf("  Changelogs created: %s\n", changelogsCreated(result))
 	return nil
 }
@@ -769,7 +769,7 @@ func cleanup(ctx context.Context, c *turbobulk.Client) error {
 	if err != nil {
 		return err
 	}
-	fmt.Printf("  Deleted %d devices from main\n", deletedRowsInt(result))
+	fmt.Printf("  Deleted %d devices from main\n", runner.Data(result).RowsDeleted)
 	return nil
 }
 
@@ -969,45 +969,11 @@ func rawIntField(raw map[string]json.RawMessage, key string) (int, bool) {
 	return int(n), true
 }
 
-// insertedRows reports how many rows a load job inserted, or "N/A" if the
-// job result carries no data payload, matching the Python original's
-// dict.get(..., 'N/A') fallback.
-func insertedRows(result *turbobulk.JobResult) string {
-	if result.Data == nil {
-		return "N/A"
-	}
-	return strconv.Itoa(result.Data.RowsInserted)
-}
-
-// deletedRows reports how many rows a delete job removed, as a string
-// defaulting to "N/A" when the job result carries no data payload, matching
-// the Python original's dict.get(..., 'N/A') fallback used in the branch
-// delete step.
-func deletedRows(result *turbobulk.JobResult) string {
-	if result.Data == nil {
-		return "N/A"
-	}
-	return strconv.Itoa(result.Data.RowsDeleted)
-}
-
-// deletedRowsInt is deletedRows's int-returning counterpart, matching the
-// Python original's dict.get(..., 0) fallback used in cleanup's final
-// delete, rather than the "N/A" string fallback the branch-scoped steps use.
-func deletedRowsInt(result *turbobulk.JobResult) int {
-	if result.Data == nil {
-		return 0
-	}
-	return result.Data.RowsDeleted
-}
-
 // changelogsCreated reports how many ObjectChange records a load or delete
 // job created in the branch, or "N/A" if unavailable. changelogs_created is
 // not a field JobData models, so it is read from Raw.
 func changelogsCreated(result *turbobulk.JobResult) string {
-	if result.Data == nil {
-		return "N/A"
-	}
-	if n, ok := rawIntField(result.Data.Raw, "changelogs_created"); ok {
+	if n, ok := rawIntField(runner.Data(result).Raw, "changelogs_created"); ok {
 		return strconv.Itoa(n)
 	}
 	return "N/A"

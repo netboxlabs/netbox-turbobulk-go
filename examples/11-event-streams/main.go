@@ -93,9 +93,9 @@ func run(ctx context.Context, c *turbobulk.Client, prefix string) error {
 	if err != nil {
 		return err
 	}
-	fmt.Printf("Loaded %d sites\n", rowsInserted(result))
+	fmt.Printf("Loaded %d sites\n", runner.Data(result).RowsInserted)
 
-	if eventJobID := eventDispatchJobID(result); eventJobID != "" {
+	if eventJobID := runner.Data(result).EventDispatchJobID; eventJobID != "" {
 		fmt.Printf("Event dispatch job: %s\n", eventJobID)
 		fmt.Println("  -> Events will be dispatched asynchronously to EVENTS_PIPELINE")
 	} else {
@@ -128,9 +128,9 @@ func run(ctx context.Context, c *turbobulk.Client, prefix string) error {
 	if err != nil {
 		return err
 	}
-	fmt.Printf("Loaded %d sites\n", rowsInserted(bulkResult))
+	fmt.Printf("Loaded %d sites\n", runner.Data(bulkResult).RowsInserted)
 
-	bulkEventJobID := eventDispatchJobID(bulkResult)
+	bulkEventJobID := runner.Data(bulkResult).EventDispatchJobID
 	if bulkEventJobID == "" {
 		bulkEventJobID = "None (events disabled)"
 	}
@@ -226,25 +226,4 @@ func cleanup(ctx context.Context, c *turbobulk.Client, prefix string) error {
 	}
 	fmt.Printf("Deleted %d sites\n", deleted)
 	return nil
-}
-
-// rowsInserted reports how many rows a load job inserted, defaulting to 0
-// when the job result carries no data payload, matching the Python
-// original's `result.get('data', {}).get('rows_inserted', 0)`.
-func rowsInserted(result *turbobulk.JobResult) int {
-	if result.Data == nil {
-		return 0
-	}
-	return result.Data.RowsInserted
-}
-
-// eventDispatchJobID reports a load job's event-dispatch job ID, or "" when
-// the job result carries no data payload or no such job was created,
-// matching the Python original's
-// `result.get('data', {}).get('event_dispatch_job_id')`.
-func eventDispatchJobID(result *turbobulk.JobResult) string {
-	if result.Data == nil {
-		return ""
-	}
-	return result.Data.EventDispatchJobID
 }

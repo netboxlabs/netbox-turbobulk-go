@@ -123,7 +123,7 @@ func run(ctx context.Context, c *turbobulk.Client, devicePrefix string, deviceLi
 	fmt.Println("SUCCESS!")
 	fmt.Println(rule)
 	fmt.Printf("Status:       %s\n", result.Status)
-	fmt.Printf("Rows:         %s\n", rowsAffected(result))
+	fmt.Printf("Rows:         %s\n", runner.Count(result, runner.Data(result).RowsAffected))
 	fmt.Printf("Duration:     %ss\n", runner.Duration(result))
 
 	if throughput, ok := interfacesPerSecond(result); ok {
@@ -179,16 +179,6 @@ func generateInterfacesForDevice(deviceID int, deviceName string, numInterfaces 
 		})
 	}
 	return interfaces
-}
-
-// rowsAffected reports how many rows a job affected, or "N/A" if the job
-// result carries no data payload, matching the Python examples' dict.get
-// fallback.
-func rowsAffected(result *turbobulk.JobResult) string {
-	if result.Data == nil {
-		return "N/A"
-	}
-	return strconv.Itoa(result.Data.RowsAffected)
 }
 
 // interfacesPerSecond computes rows/duration the way the Python original

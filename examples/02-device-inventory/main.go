@@ -23,7 +23,6 @@ import (
 	"math/rand/v2"
 	"net/url"
 	"os"
-	"strconv"
 	"strings"
 
 	"github.com/netboxlabs/netbox-turbobulk-go"
@@ -86,8 +85,8 @@ func run(ctx context.Context, c *turbobulk.Client, f runner.Flags) error {
 	fmt.Println("SUCCESS!")
 	fmt.Println(rule)
 	fmt.Printf("Status:       %s\n", result.Status)
-	fmt.Printf("Rows:         %s\n", rowsAffected(result))
-	fmt.Printf("Tags:         %s\n", tagsProcessed(result))
+	fmt.Printf("Rows:         %s\n", runner.Count(result, runner.Data(result).RowsAffected))
+	fmt.Printf("Tags:         %s\n", runner.Count(result, runner.Data(result).TagsProcessed))
 	fmt.Printf("Duration:     %ss\n", runner.Duration(result))
 	fmt.Printf("\nView your devices at: %s/dcim/devices/?q=%s\n", c.BaseURL, f.Prefix)
 	return nil
@@ -272,25 +271,6 @@ func cleanup(ctx context.Context, c *turbobulk.Client, prefix string) error {
 	if err != nil {
 		return err
 	}
-	fmt.Printf("Deleted %s devices.\n", rowsAffected(result))
+	fmt.Printf("Deleted %s devices.\n", runner.Count(result, runner.Data(result).RowsAffected))
 	return nil
-}
-
-// rowsAffected reports how many rows a job affected, or "N/A" if the job
-// result carries no data payload, matching the Python examples' dict.get
-// fallback.
-func rowsAffected(result *turbobulk.JobResult) string {
-	if result.Data == nil {
-		return "N/A"
-	}
-	return strconv.Itoa(result.Data.RowsAffected)
-}
-
-// tagsProcessed reports how many tags a job processed, or "N/A" if the job
-// result carries no data payload.
-func tagsProcessed(result *turbobulk.JobResult) string {
-	if result.Data == nil {
-		return "N/A"
-	}
-	return strconv.Itoa(result.Data.TagsProcessed)
 }

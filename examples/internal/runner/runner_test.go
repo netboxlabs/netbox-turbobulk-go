@@ -360,3 +360,23 @@ func TestBindSharesFlagSetWithExtraFlags(t *testing.T) {
 		t.Errorf("extra = %d, want the caller's own flag parsed alongside Bind's", *extra)
 	}
 }
+
+func TestDataAndCountWithoutPayload(t *testing.T) {
+	r := &turbobulk.JobResult{}
+	if got := Data(r).RowsAffected; got != 0 {
+		t.Errorf("Data(no payload).RowsAffected = %d, want 0", got)
+	}
+	if got := Count(r, Data(r).RowsAffected); got != "N/A" {
+		t.Errorf("Count(no payload) = %q, want N/A", got)
+	}
+}
+
+func TestDataAndCountWithPayload(t *testing.T) {
+	r := &turbobulk.JobResult{Data: &turbobulk.JobData{RowsAffected: 0, RowsInserted: 12}}
+	if got := Data(r).RowsInserted; got != 12 {
+		t.Errorf("Data(r).RowsInserted = %d, want 12", got)
+	}
+	if got := Count(r, Data(r).RowsAffected); got != "0" {
+		t.Errorf("Count(reported 0) = %q, want \"0\", not N/A", got)
+	}
+}

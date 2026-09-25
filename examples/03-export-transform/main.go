@@ -162,7 +162,7 @@ func run(ctx context.Context, c *turbobulk.Client, filterPrefix string) error {
 	fmt.Println()
 	runner.Section(os.Stdout, "ETL WORKFLOW COMPLETE!")
 	fmt.Printf("Status:       %s\n", loadResult.Status)
-	fmt.Printf("Rows updated: %s\n", rowsAffected(loadResult))
+	fmt.Printf("Rows updated: %s\n", runner.Count(loadResult, runner.Data(loadResult).RowsAffected))
 	fmt.Printf("Duration:     %ss\n", runner.Duration(loadResult))
 	fmt.Printf("\nView changes at: %s/dcim/sites/\n", c.BaseURL)
 
@@ -266,14 +266,4 @@ func verify(ctx context.Context, c *turbobulk.Client, data []map[string]any) err
 	fmt.Printf("  Description: %v\n", row["description"])
 	fmt.Printf("  Custom fields: %v\n", row["custom_field_data"])
 	return nil
-}
-
-// rowsAffected reports how many rows a job affected, or "N/A" if the job
-// result carries no data payload, matching the Python examples' dict.get
-// fallback.
-func rowsAffected(result *turbobulk.JobResult) string {
-	if result.Data == nil {
-		return "N/A"
-	}
-	return fmt.Sprintf("%d", result.Data.RowsAffected)
 }

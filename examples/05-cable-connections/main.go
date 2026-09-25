@@ -178,7 +178,7 @@ func createCablesAndTerminations(ctx context.Context, c *turbobulk.Client, pairs
 		return 0, 0, err
 	}
 
-	cablesCreated := dataRowsAffected(loadResult)
+	cablesCreated := runner.Data(loadResult).RowsAffected
 	fmt.Printf("Created %d cables\n", cablesCreated)
 
 	// Phase 2: Get cable IDs by exporting.
@@ -258,7 +258,7 @@ func createCablesAndTerminations(ctx context.Context, c *turbobulk.Client, pairs
 		return cablesCreated, 0, err
 	}
 
-	terminationsCreated := dataRowsAffected(termResult)
+	terminationsCreated := runner.Data(termResult).RowsAffected
 	fmt.Printf("Created %d cable terminations\n", terminationsCreated)
 
 	return cablesCreated, terminationsCreated, nil
@@ -282,16 +282,4 @@ func deviceName(iface map[string]any) string {
 func ifaceName(iface map[string]any) string {
 	name, _ := iface["name"].(string)
 	return name
-}
-
-// dataRowsAffected reports how many rows a job affected, defaulting to 0
-// when the job result carries no data payload — matching the Python
-// original's dict.get(..., 0) default for this example, rather than the
-// "N/A" string fallback the other examples use for their generic "Rows:"
-// summary line.
-func dataRowsAffected(result *turbobulk.JobResult) int {
-	if result.Data == nil {
-		return 0
-	}
-	return result.Data.RowsAffected
 }

@@ -332,7 +332,7 @@ func cmdDevices(ctx context.Context, c *turbobulk.Client, cfg topology.Config) e
 		return err
 	}
 	duration := time.Since(start)
-	rows := rowsAffected(result)
+	rows := runner.Data(result).RowsAffected
 	fmt.Printf("  Loaded %s devices in %.1fs (%.0f devices/sec)\n", runner.Comma(rows), duration.Seconds(), perSecond(rows, duration))
 
 	// Device IDs for interface generation.
@@ -362,7 +362,7 @@ func cmdDevices(ctx context.Context, c *turbobulk.Client, cfg topology.Config) e
 		return err
 	}
 	duration = time.Since(start)
-	rows = rowsAffected(result)
+	rows = runner.Data(result).RowsAffected
 	fmt.Printf("  Loaded %s interfaces in %.1fs (%.0f interfaces/sec)\n", runner.Comma(rows), duration.Seconds(), perSecond(rows, duration))
 
 	fmt.Println("\nDevices and interfaces created!")
@@ -422,7 +422,7 @@ func cmdPush(ctx context.Context, c *turbobulk.Client, cfg topology.Config) erro
 		return err
 	}
 	duration := time.Since(start)
-	rows := rowsAffected(result)
+	rows := runner.Data(result).RowsAffected
 	fmt.Printf("  Loaded %s cables in %.1fs (%.0f cables/sec)\n", runner.Comma(rows), duration.Seconds(), perSecond(rows, duration))
 
 	if err := checkLoadedRows("cable", len(cables["label"]), result); err != nil {
@@ -479,7 +479,7 @@ func cmdPush(ctx context.Context, c *turbobulk.Client, cfg topology.Config) erro
 		return err
 	}
 	duration = time.Since(start)
-	rows = rowsAffected(result)
+	rows = runner.Data(result).RowsAffected
 	fmt.Printf("  Loaded %s terminations in %.1fs (%.0f terminations/sec)\n", runner.Comma(rows), duration.Seconds(), perSecond(rows, duration))
 
 	if err := checkLoadedRows("cable termination", len(updatedTerminations["cable_id"]), result); err != nil {
@@ -563,7 +563,7 @@ func cmdDelete(ctx context.Context, c *turbobulk.Client, cfg topology.Config) er
 			return err
 		}
 		duration := time.Since(start)
-		fmt.Printf("  Deleted %s terminations in %.1fs\n", runner.Comma(rowsAffected(result)), duration.Seconds())
+		fmt.Printf("  Deleted %s terminations in %.1fs\n", runner.Comma(runner.Data(result).RowsAffected), duration.Seconds())
 	}
 
 	deletePath := runner.TempPath("gpu_dc_delete_ids.parquet")
@@ -578,7 +578,7 @@ func cmdDelete(ctx context.Context, c *turbobulk.Client, cfg topology.Config) er
 		return err
 	}
 	duration := time.Since(start)
-	fmt.Printf("  Deleted %s cables in %.1fs\n", runner.Comma(rowsAffected(result)), duration.Seconds())
+	fmt.Printf("  Deleted %s cables in %.1fs\n", runner.Comma(runner.Data(result).RowsAffected), duration.Seconds())
 
 	fmt.Println("\nCables deleted. Ready for new design push.")
 	return nil
@@ -613,7 +613,7 @@ func cmdTeardown(ctx context.Context, c *turbobulk.Client, cfg topology.Config) 
 		if err != nil {
 			return err
 		}
-		fmt.Printf("   Deleted %s interfaces\n", runner.Comma(rowsAffected(result)))
+		fmt.Printf("   Deleted %s interfaces\n", runner.Comma(runner.Data(result).RowsAffected))
 	} else {
 		fmt.Println("   No interfaces to delete")
 	}
@@ -634,7 +634,7 @@ func cmdTeardown(ctx context.Context, c *turbobulk.Client, cfg topology.Config) 
 		if err != nil {
 			return err
 		}
-		fmt.Printf("   Deleted %s devices\n", runner.Comma(rowsAffected(result)))
+		fmt.Printf("   Deleted %s devices\n", runner.Comma(runner.Data(result).RowsAffected))
 	} else {
 		fmt.Println("   No devices to delete")
 	}
@@ -812,13 +812,6 @@ func checkCableIDCoverage(labels []any, labelToID map[string]int) error {
 	}
 	return fmt.Errorf("%s of %s loaded cables came back from the export with no ID (e.g. %s)",
 		runner.Comma(missing), runner.Comma(len(labels)), strings.Join(examples, ", "))
-}
-
-func rowsAffected(result *turbobulk.JobResult) int {
-	if result.Data == nil {
-		return 0
-	}
-	return result.Data.RowsAffected
 }
 
 // perSecond computes rows/duration the way the Python original's
