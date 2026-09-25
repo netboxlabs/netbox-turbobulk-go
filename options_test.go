@@ -10,6 +10,178 @@ func newTestRequest() *request {
 	return &request{form: url.Values{}, body: map[string]any{}, wait: true}
 }
 
+// The named option unions must stay in sync with the adapters that implement
+// them: a missing apply* method would otherwise only surface at the call site
+// that needed it. Asserted at compile time, which is where it belongs.
+var (
+	_ WriteOption    = writeOpt(nil)
+	_ JobOption      = jobOpt(nil)
+	_ PollOption     = pollOpt(nil)
+	_ ProgressOption = progressOption{}
+
+	// Each union must also satisfy every single-call interface it is built
+	// from, since that is what lets one value be passed to any of those calls.
+	_ LoadOption   = writeOpt(nil)
+	_ DeleteOption = writeOpt(nil)
+	_ ExportOption = jobOpt(nil)
+	_ WaitOption   = pollOpt(nil)
+	_ ClientOption = progressOption{}
+)
+
+// The ten constructors that used to return an anonymous interface literal must
+// keep satisfying it, because a caller may have written that literal out — in a
+// variable, a slice, or a wrapper's signature. A named interface and an
+// anonymous one with the same method set have identical underlying types, so
+// this holds; the assertions below are what would catch it if a union's member
+// set were ever narrowed.
+var (
+	_ interface {
+		LoadOption
+		DeleteOption
+	} = WithDryRun()
+
+	_ interface {
+		LoadOption
+		DeleteOption
+	} = WithPostHooks(nil)
+
+	_ interface {
+		LoadOption
+		DeleteOption
+	} = WithCreateChangelogs(true)
+
+	_ interface {
+		LoadOption
+		DeleteOption
+	} = WithDispatchEvents(true)
+
+	_ interface {
+		LoadOption
+		DeleteOption
+		ExportOption
+	} = WithBranch("b")
+
+	_ interface {
+		LoadOption
+		DeleteOption
+		ExportOption
+	} = WithNoWait()
+
+	_ interface {
+		LoadOption
+		DeleteOption
+		ExportOption
+		WaitOption
+	} = WithPollInterval(time.Second)
+
+	_ interface {
+		LoadOption
+		DeleteOption
+		ExportOption
+		WaitOption
+	} = WithPollTimeout(time.Second)
+
+	_ interface {
+		LoadOption
+		DeleteOption
+		ExportOption
+		WaitOption
+	} = WithPollFailureGrace(time.Second)
+
+	_ interface {
+		ClientOption
+		LoadOption
+		DeleteOption
+		ExportOption
+		WaitOption
+	} = WithProgress(nil)
+)
+
+// TestNamedUnionsAreUsableAsTheirMembers exercises at run time what the
+// assertions above check at compile time: one value reaching each of the calls
+// its union covers. A compile-time assertion proves the method set exists; this
+// proves the option actually applies through it.
+func TestNamedUnionsAreUsableAsTheirMembers(t *testing.T) {
+	t.Run("WriteOption reaches Load and Delete", func(t *testing.T) {
+		opt := WithDryRun()
+
+		load := newTestRequest()
+		opt.applyLoad(load)
+		del := newTestRequest()
+		opt.applyDelete(del)
+
+		for name, r := range map[string]*request{"load": load, "delete": del} {
+			if got := r.form.Get("dry_run"); got != "true" {
+				t.Errorf("%s: dry_run = %q, want \"true\"", name, got)
+			}
+		}
+	})
+
+	t.Run("JobOption reaches Load, Delete and Export", func(t *testing.T) {
+		opt := WithBranch("feature-x")
+
+		load, del, exp := newTestRequest(), newTestRequest(), newTestRequest()
+		opt.applyLoad(load)
+		opt.applyDelete(del)
+		opt.applyExport(exp)
+
+		if got := load.form.Get("branch"); got != "feature-x" {
+			t.Errorf("load: branch = %q", got)
+		}
+		if got := del.form.Get("branch"); got != "feature-x" {
+			t.Errorf("delete: branch = %q", got)
+		}
+		if got := exp.body["branch"]; got != "feature-x" {
+			t.Errorf("export: body[branch] = %v", got)
+		}
+	})
+
+	t.Run("PollOption reaches all four", func(t *testing.T) {
+		opt := WithPollInterval(3 * time.Second)
+
+		reqs := map[string]*request{
+			"load": newTestRequest(), "delete": newTestRequest(),
+			"export": newTestRequest(), "wait": newTestRequest(),
+		}
+		opt.applyLoad(reqs["load"])
+		opt.applyDelete(reqs["delete"])
+		opt.applyExport(reqs["export"])
+		opt.applyWait(reqs["wait"])
+
+		for name, r := range reqs {
+			if r.pollInterval != 3*time.Second {
+				t.Errorf("%s: pollInterval = %s, want 3s", name, r.pollInterval)
+			}
+		}
+	})
+
+	t.Run("ProgressOption reaches New and the four calls", func(t *testing.T) {
+		var calls int
+		opt := WithProgress(func(Progress) { calls++ })
+
+		var cfg clientConfig
+		opt.applyClient(&cfg)
+		if cfg.progress == nil {
+			t.Error("progress not set on clientConfig")
+		}
+
+		reqs := map[string]*request{
+			"load": newTestRequest(), "delete": newTestRequest(),
+			"export": newTestRequest(), "wait": newTestRequest(),
+		}
+		opt.applyLoad(reqs["load"])
+		opt.applyDelete(reqs["delete"])
+		opt.applyExport(reqs["export"])
+		opt.applyWait(reqs["wait"])
+
+		for name, r := range reqs {
+			if r.progress == nil {
+				t.Errorf("%s: progress not set", name)
+			}
+		}
+	})
+}
+
 func TestLoadOptionsSetFormFields(t *testing.T) {
 	cases := []struct {
 		name string

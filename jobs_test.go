@@ -532,15 +532,9 @@ func TestNewRequestDefaultsFailureGrace(t *testing.T) {
 // never read. Both are now rejected before any request is sent: for Load,
 // Delete, and Export that means no job is submitted and then abandoned.
 func TestNonPositivePollSettingsAreRejectedBeforeAnyRequest(t *testing.T) {
-	type pollOption interface {
-		LoadOption
-		DeleteOption
-		ExportOption
-		WaitOption
-	}
 	settings := []struct {
 		name string
-		opt  pollOption
+		opt  PollOption
 	}{
 		{"zero interval", WithPollInterval(0)},
 		{"negative interval", WithPollInterval(-time.Second)},
@@ -549,21 +543,21 @@ func TestNonPositivePollSettingsAreRejectedBeforeAnyRequest(t *testing.T) {
 	}
 	calls := []struct {
 		name string
-		call func(c *Client, path string, opt pollOption) error
+		call func(c *Client, path string, opt PollOption) error
 	}{
-		{"WaitForJob", func(c *Client, _ string, opt pollOption) error {
+		{"WaitForJob", func(c *Client, _ string, opt PollOption) error {
 			_, err := c.WaitForJob(context.Background(), "job-1", opt)
 			return err
 		}},
-		{"Load", func(c *Client, path string, opt pollOption) error {
+		{"Load", func(c *Client, path string, opt PollOption) error {
 			_, err := c.Load(context.Background(), "dcim.site", path, opt)
 			return err
 		}},
-		{"Delete", func(c *Client, path string, opt pollOption) error {
+		{"Delete", func(c *Client, path string, opt PollOption) error {
 			_, err := c.Delete(context.Background(), "dcim.site", path, opt)
 			return err
 		}},
-		{"Export", func(c *Client, _ string, opt pollOption) error {
+		{"Export", func(c *Client, _ string, opt PollOption) error {
 			_, err := c.Export(context.Background(), "dcim.site", opt)
 			return err
 		}},

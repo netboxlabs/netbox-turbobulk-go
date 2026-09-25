@@ -117,8 +117,8 @@ type clientConfig struct {
 	progress           func(Progress)
 }
 
-// Option interfaces. Each call type accepts only the options valid for it, so
-// misapplying an option is a compile error.
+// Option interfaces, one per call type. Each call accepts only the options
+// valid for it, so misapplying an option is a compile error.
 type (
 	// ClientOption configures a Client at construction time.
 	ClientOption interface{ applyClient(*clientConfig) }
@@ -134,8 +134,56 @@ type (
 	WaitOption interface{ applyWait(*request) }
 )
 
+// Option interfaces for the options valid on more than one call type. Naming
+// these keeps them out of the signatures that return them: an exported function
+// whose result is an anonymous interface literal has no precedent in the
+// standard library's public API, reads poorly in godoc, and cannot be referred
+// to by a caller writing a wrapper.
+//
+// Each is a union of the single-call interfaces above and so satisfies every one
+// of them. A value of one is therefore usable anywhere its members are accepted,
+// and the anonymous interface literals these replaced remain assignable from
+// them, so naming them changes no call site.
+type (
+	// WriteOption configures a call that modifies data: Load, Validate, or
+	// Delete.
+	WriteOption interface {
+		LoadOption
+		DeleteOption
+	}
+
+	// JobOption configures a call that submits a job: Load, Validate, Delete,
+	// Export, or CheckExportCache.
+	JobOption interface {
+		LoadOption
+		DeleteOption
+		ExportOption
+	}
+
+	// PollOption configures a call that polls a job to completion: Load,
+	// Validate, Delete, Export, or WaitForJob.
+	PollOption interface {
+		LoadOption
+		DeleteOption
+		ExportOption
+		WaitOption
+	}
+
+	// ProgressOption configures progress reporting, which can be set per call
+	// like a PollOption or client-wide by passing it to New.
+	ProgressOption interface {
+		ClientOption
+		LoadOption
+		DeleteOption
+		ExportOption
+		WaitOption
+	}
+)
+
 // Adapter types. Each implements the apply* methods for the call types its
-// options are valid on, so each option is written exactly once.
+// options are valid on, so each option is written exactly once. The names
+// correspond to the exported interfaces above: jobOpt satisfies JobOption, and
+// so on.
 type (
 	loadOpt     func(*request) // Load only
 	deleteOpt   func(*request) // Delete only
@@ -143,7 +191,7 @@ type (
 	templateOpt func(*request) // Template only
 	waitOpt     func(*request) // WaitForJob only
 	writeOpt    func(*request) // Load + Delete
-	commonOpt   func(*request) // Load + Delete + Export
+	jobOpt      func(*request) // Load + Delete + Export
 	pollOpt     func(*request) // Load + Delete + Export + WaitForJob
 )
 
@@ -156,9 +204,9 @@ func (f waitOpt) applyWait(r *request)         { f(r) }
 func (f writeOpt) applyLoad(r *request)   { f(r) }
 func (f writeOpt) applyDelete(r *request) { f(r) }
 
-func (f commonOpt) applyLoad(r *request)   { f(r) }
-func (f commonOpt) applyDelete(r *request) { f(r) }
-func (f commonOpt) applyExport(r *request) { f(r) }
+func (f jobOpt) applyLoad(r *request)   { f(r) }
+func (f jobOpt) applyDelete(r *request) { f(r) }
+func (f jobOpt) applyExport(r *request) { f(r) }
 
 func (f pollOpt) applyLoad(r *request)   { f(r) }
 func (f pollOpt) applyDelete(r *request) { f(r) }
@@ -257,10 +305,7 @@ func WithValidationMode(mode ValidationMode) LoadOption {
 
 // WithPostHooks enables or disables individual post-operation hooks. The
 // server accepts it on both load and delete.
-func WithPostHooks(hooks map[string]bool) interface {
-	LoadOption
-	DeleteOption
-} {
+func WithPostHooks(hooks map[string]bool) WriteOption {
 	return writeOpt(func(r *request) { r.postHooks = hooks })
 }
 
@@ -291,39 +336,26 @@ func WithCascadeNullableFKs(v bool) DeleteOption {
 // ---- Load + Delete options ----
 
 // WithCreateChangelogs controls generation of ObjectChange audit records.
-func WithCreateChangelogs(v bool) interface {
-	LoadOption
-	DeleteOption
-} {
+func WithCreateChangelogs(v bool) WriteOption {
 	return writeOpt(func(r *request) { r.form.Set("create_changelogs", strconv.FormatBool(v)) })
 }
 
 // WithDispatchEvents overrides the server's global event dispatch setting.
 // Omitting this option leaves the global configuration in place.
-func WithDispatchEvents(v bool) interface {
-	LoadOption
-	DeleteOption
-} {
+func WithDispatchEvents(v bool) WriteOption {
 	return writeOpt(func(r *request) { r.form.Set("dispatch_events", strconv.FormatBool(v)) })
 }
 
 // WithDryRun validates the operation without committing any changes.
-func WithDryRun() interface {
-	LoadOption
-	DeleteOption
-} {
+func WithDryRun() WriteOption {
 	return writeOpt(func(r *request) { r.form.Set("dry_run", "true") })
 }
 
 // ---- Load + Delete + Export options ----
 
 // WithBranch targets a NetBox Branching branch by name.
-func WithBranch(name string) interface {
-	LoadOption
-	DeleteOption
-	ExportOption
-} {
-	return commonOpt(func(r *request) {
+func WithBranch(name string) JobOption {
+	return jobOpt(func(r *request) {
 		r.form.Set("branch", name)
 		r.body["branch"] = name
 	})
@@ -331,12 +363,8 @@ func WithBranch(name string) interface {
 
 // WithNoWait returns as soon as the job is submitted instead of polling for
 // completion. Waiting is the default.
-func WithNoWait() interface {
-	LoadOption
-	DeleteOption
-	ExportOption
-} {
-	return commonOpt(func(r *request) { r.wait = false })
+func WithNoWait() JobOption {
+	return jobOpt(func(r *request) { r.wait = false })
 }
 
 // ---- Export-only options ----
@@ -394,12 +422,7 @@ func WithClientCacheKey(k string) ExportOption {
 // WithPollInterval sets the delay between job status polls. Defaults to one
 // second. It must be positive; otherwise the call fails with a
 // *ValidationError before sending any request.
-func WithPollInterval(d time.Duration) interface {
-	LoadOption
-	DeleteOption
-	ExportOption
-	WaitOption
-} {
+func WithPollInterval(d time.Duration) PollOption {
 	return pollOpt(func(r *request) { r.pollInterval = d })
 }
 
@@ -407,12 +430,7 @@ func WithPollInterval(d time.Duration) interface {
 // Defaults to one hour. Context cancellation is honored independently;
 // whichever fires first ends the poll. It must be positive; otherwise the
 // call fails with a *ValidationError before sending any request.
-func WithPollTimeout(d time.Duration) interface {
-	LoadOption
-	DeleteOption
-	ExportOption
-	WaitOption
-} {
+func WithPollTimeout(d time.Duration) PollOption {
 	return pollOpt(func(r *request) { r.pollTimeout = d })
 }
 
@@ -427,12 +445,7 @@ func WithPollTimeout(d time.Duration) interface {
 // successful read, so a long job survives repeated brief outages. A duration
 // of zero or less disables tolerance, making the first transient failure
 // fatal.
-func WithPollFailureGrace(d time.Duration) interface {
-	LoadOption
-	DeleteOption
-	ExportOption
-	WaitOption
-} {
+func WithPollFailureGrace(d time.Duration) PollOption {
 	return pollOpt(func(r *request) { r.pollFailureGrace = d })
 }
 
@@ -440,13 +453,7 @@ func WithPollFailureGrace(d time.Duration) interface {
 // New it becomes the client-wide default; passed to a call it applies to that
 // call only. See LogProgress for a callback that reproduces the Python
 // client's verbose output.
-func WithProgress(fn func(Progress)) interface {
-	ClientOption
-	LoadOption
-	DeleteOption
-	ExportOption
-	WaitOption
-} {
+func WithProgress(fn func(Progress)) ProgressOption {
 	return progressOption{fn: fn}
 }
 

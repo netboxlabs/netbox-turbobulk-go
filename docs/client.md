@@ -313,6 +313,23 @@ fmt.Println("ContentType ID:", ctID)
 
 Options are Go interfaces with a single unexported method, so each option is only valid on the call types that implement it. Passing an option to the wrong call — `turbobulk.WithMode(turbobulk.ModeUpsert)` to `Delete`, say — is a **compile error**, not a runtime one; the compiler reports that the value does not implement `DeleteOption`.
 
+There is one interface per call type, plus a named union for each set of options valid on more than one:
+
+| Type | Valid on | Returned by |
+|---|---|---|
+| `ClientOption` | `New` | `WithBaseURL`, `WithToken`, `WithHTTPClient`, `WithInsecureSkipVerify` |
+| `LoadOption` | `Load`, `Validate` | `WithMode`, `WithConflictFields`, `WithConflictConstraint`, `WithValidationMode`, `WithApplySaveHooks` |
+| `DeleteOption` | `Delete` | `WithKeyFields`, `WithCascadeNullableFKs` |
+| `ExportOption` | `Export`, `CheckExportCache` | `WithFilters`, `WithFields`, `WithIncludeCustomFields`, `WithIncludeTags`, `WithFormat`, `WithOutputPath`, `WithForceRefresh`, `WithCheckCacheOnly`, `WithClientCacheKey` |
+| `TemplateOption` | `Template` | `WithOptionalFields` |
+| `WaitOption` | `WaitForJob` | `WithOperationLabel` |
+| `WriteOption` | `Load`, `Validate`, `Delete` | `WithPostHooks`, `WithCreateChangelogs`, `WithDispatchEvents`, `WithDryRun` |
+| `JobOption` | the above plus `Export`, `CheckExportCache` | `WithBranch`, `WithNoWait` |
+| `PollOption` | the above plus `WaitForJob` | `WithPollInterval`, `WithPollTimeout` |
+| `ProgressOption` | the above plus `New` | `WithProgress` |
+
+Each union satisfies every interface it is built from, so a `PollOption` can be passed to any of the four calls that poll, and stored in a `[]LoadOption` alongside Load-only options.
+
 | Option | Load | Delete | Export | Template | Wait | Client |
 |---|---|---|---|---|---|---|
 | `WithMode` | yes | — | — | — | — | — |

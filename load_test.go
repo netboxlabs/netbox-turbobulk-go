@@ -208,15 +208,9 @@ func TestLoadApplySaveHooks(t *testing.T) {
 func TestDispatchEventsTriState(t *testing.T) {
 	calls := []struct {
 		name string
-		do   func(*Client, string, ...interface {
-			LoadOption
-			DeleteOption
-		}) error
+		do   func(*Client, string, ...WriteOption) error
 	}{
-		{"Load", func(c *Client, path string, opts ...interface {
-			LoadOption
-			DeleteOption
-		}) error {
+		{"Load", func(c *Client, path string, opts ...WriteOption) error {
 			lo := []LoadOption{WithPollInterval(time.Millisecond)}
 			for _, o := range opts {
 				lo = append(lo, o)
@@ -224,10 +218,7 @@ func TestDispatchEventsTriState(t *testing.T) {
 			_, err := c.Load(context.Background(), "dcim.device", path, lo...)
 			return err
 		}},
-		{"Delete", func(c *Client, path string, opts ...interface {
-			LoadOption
-			DeleteOption
-		}) error {
+		{"Delete", func(c *Client, path string, opts ...WriteOption) error {
 			do := []DeleteOption{WithPollInterval(time.Millisecond)}
 			for _, o := range opts {
 				do = append(do, o)
@@ -238,20 +229,11 @@ func TestDispatchEventsTriState(t *testing.T) {
 	}
 	states := []struct {
 		name string
-		opts []interface {
-			LoadOption
-			DeleteOption
-		}
+		opts []WriteOption
 		want string // "" means the field must be absent
 	}{
-		{"true", []interface {
-			LoadOption
-			DeleteOption
-		}{WithDispatchEvents(true)}, "true"},
-		{"false", []interface {
-			LoadOption
-			DeleteOption
-		}{WithDispatchEvents(false)}, "false"},
+		{"true", []WriteOption{WithDispatchEvents(true)}, "true"},
+		{"false", []WriteOption{WithDispatchEvents(false)}, "false"},
 		{"omitted", nil, ""},
 	}
 
