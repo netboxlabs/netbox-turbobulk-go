@@ -75,6 +75,9 @@ func (c *Client) WaitForJob(ctx context.Context, jobID string, opts ...WaitOptio
 	for _, o := range opts {
 		o.applyWait(r)
 	}
+	if err := r.validatePolling(); err != nil {
+		return nil, err
+	}
 	return c.waitForJob(ctx, jobID, r)
 }
 

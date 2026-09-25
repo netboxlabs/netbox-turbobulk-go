@@ -526,3 +526,77 @@ func TestNewRequestDefaultsFailureGrace(t *testing.T) {
 		t.Errorf("pollFailureGrace = %v, want %v", got, defaultPollFailureGrace)
 	}
 }
+
+// A non-positive poll interval used to panic inside time.NewTicker, and a
+// non-positive poll timeout set the deadline at the start, so the job was
+// never read. Both are now rejected before any request is sent: for Load,
+// Delete, and Export that means no job is submitted and then abandoned.
+func TestNonPositivePollSettingsAreRejectedBeforeAnyRequest(t *testing.T) {
+	type pollOption interface {
+		LoadOption
+		DeleteOption
+		ExportOption
+		WaitOption
+	}
+	settings := []struct {
+		name string
+		opt  pollOption
+	}{
+		{"zero interval", WithPollInterval(0)},
+		{"negative interval", WithPollInterval(-time.Second)},
+		{"zero timeout", WithPollTimeout(0)},
+		{"negative timeout", WithPollTimeout(-time.Second)},
+	}
+	calls := []struct {
+		name string
+		call func(c *Client, path string, opt pollOption) error
+	}{
+		{"WaitForJob", func(c *Client, _ string, opt pollOption) error {
+			_, err := c.WaitForJob(context.Background(), "job-1", opt)
+			return err
+		}},
+		{"Load", func(c *Client, path string, opt pollOption) error {
+			_, err := c.Load(context.Background(), "dcim.site", path, opt)
+			return err
+		}},
+		{"Delete", func(c *Client, path string, opt pollOption) error {
+			_, err := c.Delete(context.Background(), "dcim.site", path, opt)
+			return err
+		}},
+		{"Export", func(c *Client, _ string, opt pollOption) error {
+			_, err := c.Export(context.Background(), "dcim.site", opt)
+			return err
+		}},
+	}
+	for _, call := range calls {
+		for _, s := range settings {
+			t.Run(call.name+"/"+s.name, func(t *testing.T) {
+				srv, c := jobServer(t)
+				path := writeTempData(t, "d.jsonl", "{}\n")
+
+				err := call.call(c, path, s.opt)
+				if err == nil {
+					t.Fatal("call succeeded with a non-positive poll setting")
+				}
+				var verr *ValidationError
+				if !errors.As(err, &verr) {
+					t.Errorf("error is %T, want *ValidationError: %v", err, err)
+				}
+				if n := len(srv.Requests()); n != 0 {
+					t.Errorf("made %d requests, want 0: the setting must be rejected before submitting", n)
+				}
+			})
+		}
+	}
+}
+
+// WithNoWait never polls, so the poll settings are unused and must not fail
+// the call.
+func TestNonPositivePollSettingsIgnoredWithNoWait(t *testing.T) {
+	_, c := jobServer(t)
+	path := writeTempData(t, "d.jsonl", "{}\n")
+
+	if _, err := c.Load(context.Background(), "dcim.site", path, WithNoWait(), WithPollInterval(0), WithPollTimeout(0)); err != nil {
+		t.Fatalf("Load with WithNoWait: %v", err)
+	}
+}

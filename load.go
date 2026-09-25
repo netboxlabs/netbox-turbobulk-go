@@ -62,6 +62,9 @@ func (c *Client) Delete(ctx context.Context, model, dataPath string, opts ...Del
 // method. The missing-file check is one level further down, in postMultipart,
 // which opens dataPath before building a request or starting a goroutine.
 func (c *Client) submitFileJob(ctx context.Context, endpoint, dataPath string, r *request) (*JobResult, error) {
+	if err := r.validatePolling(); err != nil {
+		return nil, err
+	}
 	// Encoded here rather than in the option so Load and Delete share one path.
 	if r.postHooks != nil {
 		encoded, err := json.Marshal(r.postHooks)

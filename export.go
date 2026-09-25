@@ -26,6 +26,9 @@ func (c *Client) Export(ctx context.Context, model string, opts ...ExportOption)
 		o.applyExport(r)
 	}
 	r.operationLabel = "export " + model
+	if err := r.validatePolling(); err != nil {
+		return nil, err
+	}
 
 	format, _ := r.body["format"].(string)
 

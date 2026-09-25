@@ -1,6 +1,7 @@
 package turbobulk
 
 import (
+	"fmt"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -55,6 +56,25 @@ func newRequest() *request {
 		pollFailureGrace: defaultPollFailureGrace,
 		wait:             true,
 	}
+}
+
+// validatePolling rejects poll settings the polling loop cannot use. A
+// non-positive interval would panic in time.NewTicker, and a non-positive
+// timeout would put the deadline at the start, so the job would never be
+// read. It is a no-op when the call does not wait, since nothing is polled.
+// Callers run it before sending any request, so a bad setting never leaves a
+// submitted job with no one polling it.
+func (r *request) validatePolling() error {
+	if !r.wait {
+		return nil
+	}
+	if r.pollInterval <= 0 {
+		return &ValidationError{Msg: fmt.Sprintf("turbobulk: poll interval must be positive, got %s", r.pollInterval)}
+	}
+	if r.pollTimeout <= 0 {
+		return &ValidationError{Msg: fmt.Sprintf("turbobulk: poll timeout must be positive, got %s", r.pollTimeout)}
+	}
+	return nil
 }
 
 // clientConfig accumulates what ClientOption values set.
@@ -341,7 +361,8 @@ func WithClientCacheKey(k string) ExportOption {
 // ---- Polling options (Load + Delete + Export + WaitForJob) ----
 
 // WithPollInterval sets the delay between job status polls. Defaults to one
-// second.
+// second. It must be positive; otherwise the call fails with a
+// *ValidationError before sending any request.
 func WithPollInterval(d time.Duration) interface {
 	LoadOption
 	DeleteOption
@@ -353,7 +374,8 @@ func WithPollInterval(d time.Duration) interface {
 
 // WithPollTimeout caps how long a job is polled before the call gives up.
 // Defaults to one hour. Context cancellation is honored independently;
-// whichever fires first ends the poll.
+// whichever fires first ends the poll. It must be positive; otherwise the
+// call fails with a *ValidationError before sending any request.
 func WithPollTimeout(d time.Duration) interface {
 	LoadOption
 	DeleteOption
