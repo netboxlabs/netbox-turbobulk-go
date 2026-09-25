@@ -281,6 +281,8 @@ func (c *Client) RESTGetAll(ctx context.Context, endpoint string, params url.Val
 
 Retrieves every page of a paginated NetBox REST endpoint and returns the concatenated results.
 
+Pages default to 1000 rows, NetBox's maximum. A `limit` in `params` sets the page size; it does not cap the result set. `RESTGetAll` returns every row or an error, never a partial result. It fails with a `*ValidationError` if a page is malformed, or if the server's `next` URL has no offset, does not parse, or repeats an offset already requested.
+
 ```go
 sites, err := c.RESTGetAll(ctx, "/api/dcim/sites/", url.Values{"status": {"active"}})
 if err != nil {

@@ -139,13 +139,11 @@ func run(ctx context.Context, c *turbobulk.Client, devicePrefix string, deviceLi
 // name begins with filterPrefix.
 //
 // limit is forwarded as a "limit" query parameter exactly as the Python
-// original does, but it has no effect: RESTGetAll (like the Python client's
-// rest_get_all) unconditionally sets its own page-size limit of 1000 and
-// paginates through every page regardless, silently overriding whatever
-// value is passed here. This is a latent quirk of the underlying client, not
-// something introduced by this port; --device-limit is preserved as a flag
-// because the Python CLI has it, even though neither implementation actually
-// caps the result set.
+// original does, but it does not cap the result set: RESTGetAll uses it as
+// the page size and still paginates through every page. (The Python client's
+// rest_get_all ignored it entirely.) --device-limit is preserved as a flag
+// because the Python CLI has it, even though neither implementation caps the
+// number of devices returned.
 func getDevices(ctx context.Context, c *turbobulk.Client, filterPrefix string, limit int) ([]map[string]any, error) {
 	params := url.Values{}
 	if filterPrefix != "" {

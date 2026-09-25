@@ -22,15 +22,21 @@ func (c *Client) RESTGet(ctx context.Context, endpoint string, params url.Values
 }
 
 // RESTGetAll retrieves every page of a paginated NetBox REST endpoint and
-// returns the concatenated results. It requests pages of 1000 (NetBox's
-// maximum page size) and follows the "next" URL the API returns, extracting
-// its offset query parameter for the following request. params is copied
-// before limit/offset are added, so the caller's url.Values is left
-// untouched and safe to reuse across calls. Pagination stops, returning what
-// has been collected so far, if the "next" URL is missing an offset or
-// repeats one already requested — guarding against a misbehaving server that
-// never advances, whether by holding at a constant offset or cycling among a
-// few.
+// returns the concatenated results. It follows the "next" URL the API
+// returns, extracting its offset query parameter for the following request.
+//
+// Pages default to 1000 rows (NetBox's maximum page size). A "limit" in params
+// sets the page size instead; it never caps the result set, since every page
+// is fetched. params is copied before limit/offset are set, so the caller's
+// url.Values is not modified and is safe to reuse across calls.
+//
+// RESTGetAll either returns every row or returns an error, never a partial
+// result with a nil error. It fails with a *ValidationError if a page has no
+// "results" array, if a result is not a JSON object, or if pagination cannot
+// continue: the "next" URL does not parse, carries no offset (for example, a
+// gateway rewrote it into an opaque link), or repeats an offset already
+// requested (a misbehaving server that holds at one offset or cycles among a
+// few).
 func (c *Client) RESTGetAll(ctx context.Context, endpoint string, params url.Values) ([]map[string]any, error) {
 	q := url.Values{}
 	for k, vs := range params {
@@ -38,28 +44,35 @@ func (c *Client) RESTGetAll(ctx context.Context, endpoint string, params url.Val
 			q.Add(k, v)
 		}
 	}
-	q.Set("limit", "1000")
+	if q.Get("limit") == "" {
+		q.Set("limit", "1000")
+	}
 
 	var all []map[string]any
 	// seenOffsets records every offset already requested. If a response's
 	// "next" URL carries an offset we've already used, the server is cycling
-	// (constant or otherwise repeating) rather than advancing, and we stop
+	// (constant or otherwise repeating) rather than advancing, and we fail
 	// instead of looping forever re-requesting pages we've already seen.
 	// Memory is trivial: one short string per page, and a real paginated
 	// result set is bounded by its row count anyway.
 	seenOffsets := map[string]bool{q.Get("offset"): true}
 	for {
+		offset := q.Get("offset")
 		page, err := c.RESTGet(ctx, endpoint, q)
 		if err != nil {
 			return nil, err
 		}
 
-		if results, ok := page["results"].([]any); ok {
-			for _, item := range results {
-				if m, ok := item.(map[string]any); ok {
-					all = append(all, m)
-				}
+		results, ok := page["results"].([]any)
+		if !ok {
+			return nil, restGetAllError(endpoint, offset, `response has no "results" array`)
+		}
+		for i, item := range results {
+			m, ok := item.(map[string]any)
+			if !ok {
+				return nil, restGetAllError(endpoint, offset, fmt.Sprintf("result %d is %T, not a JSON object", i, item))
 			}
+			all = append(all, m)
 		}
 
 		next, _ := page["next"].(string)
@@ -68,14 +81,28 @@ func (c *Client) RESTGetAll(ctx context.Context, endpoint string, params url.Val
 		}
 		parsed, err := url.Parse(next)
 		if err != nil {
-			return all, nil
+			return nil, restGetAllError(endpoint, offset, fmt.Sprintf("cannot parse next URL %q: %v", next, err))
 		}
-		offset := parsed.Query().Get("offset")
-		if offset == "" || seenOffsets[offset] {
-			return all, nil
+		nextOffset := parsed.Query().Get("offset")
+		if nextOffset == "" {
+			return nil, restGetAllError(endpoint, offset, fmt.Sprintf("next URL %q has no offset parameter", next))
 		}
-		seenOffsets[offset] = true
-		q.Set("offset", offset)
+		if seenOffsets[nextOffset] {
+			return nil, restGetAllError(endpoint, offset, fmt.Sprintf("next URL repeats offset %s already requested; server pagination is cycling", nextOffset))
+		}
+		seenOffsets[nextOffset] = true
+		q.Set("offset", nextOffset)
+	}
+}
+
+// restGetAllError reports a page RESTGetAll could not use, naming the
+// endpoint and the offset of the page that caused it.
+func restGetAllError(endpoint, offset, reason string) error {
+	if offset == "" {
+		offset = "0"
+	}
+	return &ValidationError{
+		Msg: fmt.Sprintf("turbobulk: RESTGetAll %s (offset %s): %s; result set would be incomplete", endpoint, offset, reason),
 	}
 }
 

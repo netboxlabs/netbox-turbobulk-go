@@ -106,8 +106,8 @@ func run(ctx context.Context, c *turbobulk.Client, devicePrefix string, maxCable
 // devicePrefix.
 //
 // limit is forwarded as a "limit" query parameter exactly as the Python
-// original does, but (as in example 04) it has no effect: RESTGetAll always
-// pages in chunks of 1000 and returns everything regardless of this value.
+// original does, but (as in example 04) it does not cap the result set:
+// RESTGetAll uses it as the page size and returns every page regardless.
 // The actual cap is applied client-side afterward, by slicing interfaces to
 // maxInterfaces in run, mirroring the Python's interfaces[:max_interfaces].
 func getAvailableInterfaces(ctx context.Context, c *turbobulk.Client, devicePrefix string, limit int) ([]map[string]any, error) {
