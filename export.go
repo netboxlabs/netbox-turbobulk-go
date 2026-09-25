@@ -158,7 +158,10 @@ func (c *Client) downloadExportFile(ctx context.Context, rawURL, outputPath stri
 		return "", err
 	}
 
-	check := c.checkResponse
+	// Tracks which host answered, because the two need different error mapping:
+	// only the NetBox leg carries the token a 401/403 could be about.
+	presigned := false
+
 	if isRedirect(resp.StatusCode) {
 		location := resp.Header.Get("Location")
 		resp.Body.Close()
@@ -180,10 +183,18 @@ func (c *Client) downloadExportFile(ctx context.Context, rawURL, outputPath stri
 		if err != nil {
 			return "", &ConnectionError{Op: "download from presigned URL", Err: err}
 		}
-		check = checkPresignedResponse
+		presigned = true
 	}
 	defer resp.Body.Close()
 
+	// A 403 from cloud storage means the presigned URL is expired or rejected,
+	// not that the NetBox token is wrong — the token was never sent there. Using
+	// checkResponse would report it as *AuthError with the token-format hint,
+	// pointing at a credential that had nothing to do with the failure.
+	check := c.checkResponse
+	if presigned {
+		check = checkUnauthenticatedResponse
+	}
 	if err := check(resp); err != nil {
 		return "", err
 	}
@@ -212,20 +223,6 @@ func (c *Client) downloadExportFile(ctx context.Context, rawURL, outputPath stri
 		return "", &ConnectionError{Op: "write " + dest, Err: err}
 	}
 	return dest, nil
-}
-
-// checkPresignedResponse converts a non-2xx response from a presigned storage
-// URL into *HTTPError, keeping the provider's body (for S3, an XML <Code> such
-// as SignatureDoesNotMatch). It never returns *AuthError, unlike
-// checkResponse: the NetBox token is not sent to this URL, so a 401 or 403
-// here means the provider rejected the URL itself — expired after a slow poll
-// or clock skew, for example — and no token change can fix it.
-func checkPresignedResponse(resp *http.Response) error {
-	if resp.StatusCode >= 200 && resp.StatusCode < 300 {
-		return nil
-	}
-	body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-	return &HTTPError{StatusCode: resp.StatusCode, Status: resp.Status, Body: body}
 }
 
 // isRedirect reports whether code is an HTTP redirect status.

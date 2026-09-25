@@ -562,11 +562,19 @@ var ErrTurboBulk = errors.New("turbobulk: client error")
 
 | Type | Reports | Notable fields |
 |------|---------|-----------------|
-| `*AuthError` | HTTP 401/403 from NetBox that is an authentication or authorization failure | `StatusCode`, `Detail`, `Hint` (v2-token guidance) |
+| `*AuthError` | HTTP 401/403 from **NetBox**, on a request that carried the configured token, that is an authentication or authorization failure | `StatusCode`, `Detail`, `Hint` (v2-token guidance) |
 | `*JobFailedError` | A bulk job that finished `errored` or `failed` | `Msg`, `Result *JobResult` |
-| `*ValidationError` | A request that couldn't be built, or a response that didn't match its documented shape; also a dry-run/pre-validation rejection | `Msg` |
+| `*ValidationError` | A request that couldn't be built, or a response that didn't match its documented shape; also a dry-run/pre-validation rejection | `Msg`, `Err error` (the underlying cause, when there is one) |
 | `*ConnectionError` | A transport-level failure | `Op`, `Err error` (unwraps further, so `errors.Is(err, context.DeadlineExceeded)` works through it) |
-| `*HTTPError` | Any other non-2xx response, including any failure from an export's presigned storage URL (a 403 there means the URL expired or its signature failed, not a token problem) | `StatusCode`, `Status`, `Body []byte` |
+| `*HTTPError` | Any other non-2xx response, including **every** failure from a presigned cloud-storage download | `StatusCode`, `Status`, `Body []byte` |
+
+A 401 or 403 is only an `*AuthError` when it came from NetBox. The second leg of an export download goes to a presigned cloud-storage URL with the Authorization header deliberately stripped, so a 403 from there means the URL expired or the provider rejected the signature — nothing to do with your token, which was never sent. Those arrive as `*HTTPError` carrying the provider's own explanation:
+
+```
+turbobulk: HTTP 403 Forbidden: <?xml version="1.0"?> <Error><Code>AccessDenied</Code> <Message>Request has expired</Message> </Error>
+```
+
+The fix for that is to re-export, not to rotate a credential.
 
 ```go
 res, err := c.Load(ctx, "dcim.site", "sites.jsonl.gz")

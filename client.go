@@ -308,14 +308,19 @@ func createFilePart(mw *multipart.Writer, filename string) (io.Writer, error) {
 	return mw.CreatePart(h)
 }
 
-// checkResponse converts a non-2xx response into the appropriate error type.
-// It mirrors the Python client's _raise_for_status.
+// checkResponse converts a non-2xx response from NetBox into the appropriate
+// error type. It mirrors the Python client's _raise_for_status.
+//
+// Use it only on a response to a request this client authenticated. A 401 or 403
+// here is about the configured token, which is what licenses the *AuthError and
+// its token-format hint. For a response from a host this client sent no
+// credential to, use checkUnauthenticatedResponse.
 func (c *Client) checkResponse(resp *http.Response) error {
-	if resp.StatusCode >= 200 && resp.StatusCode < 300 {
+	if isSuccess(resp.StatusCode) {
 		return nil
 	}
 
-	body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	body := readErrorBody(resp)
 
 	if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
 		detail := extractDetail(body)
@@ -340,6 +345,38 @@ func (c *Client) checkResponse(resp *http.Response) error {
 	}
 
 	return &HTTPError{StatusCode: resp.StatusCode, Status: resp.Status, Body: body}
+}
+
+// checkUnauthenticatedResponse converts a non-2xx response into *HTTPError, and
+// never into *AuthError.
+//
+// It is for the second leg of an export download, which goes to a presigned
+// cloud-storage URL deliberately stripped of the Authorization header. A 401 or
+// 403 from there is about the presigned URL — expired, clock skew, a signature
+// the provider rejected — and has nothing to do with the NetBox token, which was
+// not sent. Running checkResponse on it would produce an *AuthError advising the
+// caller to check a credential that was not involved, and send them to the
+// token-format documentation for a problem fixed by re-exporting.
+func checkUnauthenticatedResponse(resp *http.Response) error {
+	if isSuccess(resp.StatusCode) {
+		return nil
+	}
+	return &HTTPError{
+		StatusCode: resp.StatusCode,
+		Status:     resp.Status,
+		Body:       readErrorBody(resp),
+	}
+}
+
+// isSuccess reports whether code is a 2xx status.
+func isSuccess(code int) bool { return code >= 200 && code < 300 }
+
+// readErrorBody reads an error response body, capped so a large or endless one
+// cannot exhaust memory. A read failure yields no body rather than displacing the
+// status, which is the more useful half.
+func readErrorBody(resp *http.Response) []byte {
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	return body
 }
 
 // extractDetail pulls the "detail" field out of an error body, returning an

@@ -220,6 +220,89 @@ func TestExportWithNoWaitReturnsSubmitResponseWithoutDownloading(t *testing.T) {
 	}
 }
 
+// TestPresignedFailureIsNotAnAuthError covers the misdiagnosis this fix
+// addresses. The presigned request is sent with no Authorization header on
+// purpose, so a 401 or 403 from cloud storage is about the URL — expired,
+// clock-skewed, a signature the provider rejected — and not about the NetBox
+// token. Reporting it as *AuthError told the caller to check a credential that
+// was never sent, and pointed them at the token-format documentation for a
+// problem fixed by re-exporting.
+//
+// A legacy-format token is configured deliberately: that is the case that used to
+// attach the "nbt_" hint, so it is the case that would regress most visibly.
+func TestPresignedFailureIsNotAnAuthError(t *testing.T) {
+	for _, status := range []int{http.StatusForbidden, http.StatusUnauthorized} {
+		t.Run(http.StatusText(status), func(t *testing.T) {
+			storage := testutil.NewServer(t, func(w http.ResponseWriter, r *http.Request) {
+				w.WriteHeader(status)
+				w.Write([]byte(`<?xml version="1.0" encoding="UTF-8"?>` + "\n" +
+					`<Error><Code>AccessDenied</Code>` + "\n" +
+					`<Message>Request has expired</Message></Error>`))
+			})
+			srv := testutil.NewServer(t, func(w http.ResponseWriter, r *http.Request) {
+				http.Redirect(w, r, storage.URL+"/bucket/f.jsonl.gz?sig=abc", http.StatusFound)
+			})
+			c := mustClient(t, srv.URL, "legacy-format-token-value")
+
+			_, err := c.downloadExportFile(context.Background(),
+				c.apiPath("jobs", "123", "download"), filepath.Join(t.TempDir(), "o.gz"), FormatJSONL)
+			if err == nil {
+				t.Fatal("downloadExportFile succeeded against a failing storage host")
+			}
+
+			var authErr *AuthError
+			if errors.As(err, &authErr) {
+				t.Errorf("storage %d became *AuthError: %v", status, err)
+			}
+			var httpErr *HTTPError
+			if !errors.As(err, &httpErr) {
+				t.Fatalf("error is %T, want *HTTPError: %v", err, err)
+			}
+			if httpErr.StatusCode != status {
+				t.Errorf("StatusCode = %d, want %d", httpErr.StatusCode, status)
+			}
+			// The v2-token hint must not appear: it is advice about a credential
+			// this request did not carry.
+			for _, unwanted := range []string{"nbt_", "authentication failed", "v2 token"} {
+				if strings.Contains(err.Error(), unwanted) {
+					t.Errorf("error = %q, must not mention %q for a storage failure", err, unwanted)
+				}
+			}
+			// The provider's own explanation is what the caller needs, and it
+			// arrives on one line despite the XML being multi-line.
+			if !strings.Contains(err.Error(), "Request has expired") {
+				t.Errorf("error = %q, want the storage provider's message", err)
+			}
+			if strings.ContainsAny(err.Error(), "\n\r") {
+				t.Errorf("error = %q, want one line", err)
+			}
+		})
+	}
+}
+
+// TestNetBoxDownloadFailureIsStillAnAuthError is the other half: the fix must not
+// have disarmed the auth diagnosis on the leg that does carry the token. A
+// download that fails at NetBox, with no redirect involved, still reports
+// *AuthError with the hint.
+func TestNetBoxDownloadFailureIsStillAnAuthError(t *testing.T) {
+	srv := testutil.NewServer(t, func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusForbidden)
+		w.Write([]byte(`{"detail":"Invalid token"}`))
+	})
+	c := mustClient(t, srv.URL, "legacy-format-token-value")
+
+	_, err := c.downloadExportFile(context.Background(),
+		c.apiPath("jobs", "123", "download"), filepath.Join(t.TempDir(), "o.gz"), FormatJSONL)
+
+	var authErr *AuthError
+	if !errors.As(err, &authErr) {
+		t.Fatalf("error is %T, want *AuthError: %v", err, err)
+	}
+	if !strings.Contains(err.Error(), "nbt_") {
+		t.Errorf("error = %q, want the v2-token hint on a NetBox 403", err)
+	}
+}
+
 func TestDownloadFollowsRedirectWithoutAuthHeader(t *testing.T) {
 	var presignedAuth string
 	var presignedHit bool
