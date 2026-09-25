@@ -91,16 +91,13 @@ func run(ctx context.Context, c *turbobulk.Client, filterPrefix string) error {
 	fmt.Println()
 	runner.Section(os.Stdout, "STEP 1: EXPORT - Fetching site data from NetBox")
 
-	exportOpts := []turbobulk.ExportOption{
+	// filterPrefix is never empty here: main rejects an empty one first.
+	fmt.Printf("Filtering sites starting with: %s\n", filterPrefix)
+	result, err := c.Export(ctx, "dcim.site",
+		turbobulk.WithFilters(map[string]any{"name__startswith": filterPrefix}),
 		turbobulk.WithFields("id", "name", "slug", "status", "description", "custom_field_data"),
 		turbobulk.WithOutputPath(runner.TempPath("sites_export.jsonl.gz")),
-	}
-	if filterPrefix != "" {
-		exportOpts = append(exportOpts, turbobulk.WithFilters(map[string]any{"name__startswith": filterPrefix}))
-		fmt.Printf("Filtering sites starting with: %s\n", filterPrefix)
-	}
-
-	result, err := c.Export(ctx, "dcim.site", exportOpts...)
+	)
 	if err != nil {
 		return err
 	}
