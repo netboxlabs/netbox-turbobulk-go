@@ -36,12 +36,6 @@
 //
 //	Default topology: ~35K cables (8 pods). For ~200K cables, use --pods 40
 //	or adjust the other topology flags.
-//
-// This example takes flags with no equivalent in the shared runner.Flags
-// (--prefix with a different default, --pods, --spines-per-pod,
-// --leaves-per-pod, --gpu-servers-per-leaf, --nics-per-gpu-server) and a
-// positional command, so it registers its own FlagSet rather than calling
-// runner.Parse, the same choice examples 03, 04, and 05 made.
 package main
 
 import (
@@ -69,8 +63,7 @@ var validCommands = map[string]bool{
 
 func main() {
 	fs := flag.NewFlagSet("gpu-datacenter-cabling", flag.ExitOnError)
-	nbURL := fs.String("url", "", "NetBox URL (or set NETBOX_URL)")
-	token := fs.String("token", "", "API token (or set NETBOX_TOKEN)")
+	f := runner.Bind(fs)
 	prefix := fs.String("prefix", "gpu-dc", "Naming prefix for created objects")
 	pods := fs.Int("pods", 8, "Number of pods")
 	spinesPerPod := fs.Int("spines-per-pod", 4, "Spines per pod")
@@ -138,7 +131,7 @@ func main() {
 		runner.Fatal(err)
 	}
 
-	c, err := runner.Client(runner.Flags{URL: *nbURL, Token: *token})
+	c, err := runner.Client(*f)
 	if err != nil {
 		runner.Fatal(err)
 	}

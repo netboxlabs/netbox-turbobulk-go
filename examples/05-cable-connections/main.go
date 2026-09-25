@@ -17,10 +17,6 @@
 // Prerequisites:
 //   - Devices with interfaces must exist
 //   - API token with dcim.add_cable permission
-//
-// Like example 03, this takes flags with no equivalent in the shared
-// runner.Flags (--device-prefix, --max-cables, --cable-type), so it
-// registers its own FlagSet rather than calling runner.Parse.
 package main
 
 import (
@@ -39,15 +35,14 @@ import (
 
 func main() {
 	fs := flag.NewFlagSet("cable-connections", flag.ExitOnError)
-	nbURL := fs.String("url", "", "NetBox URL (or set NETBOX_URL)")
-	token := fs.String("token", "", "API token (or set NETBOX_TOKEN)")
+	f := runner.Bind(fs)
 	devicePrefix := fs.String("device-prefix", "", "Only cable interfaces on devices with this prefix")
 	maxCables := fs.Int("max-cables", 50, "Max cables to create")
 	cableType := fs.String("cable-type", "cat6a", "Cable type")
 	// Parse cannot fail: ExitOnError terminates the process on a bad flag.
 	_ = fs.Parse(os.Args[1:])
 
-	c, err := runner.Client(runner.Flags{URL: *nbURL, Token: *token})
+	c, err := runner.Client(*f)
 	if err != nil {
 		runner.Fatal(err)
 	}

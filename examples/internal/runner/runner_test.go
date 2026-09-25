@@ -3,6 +3,7 @@ package runner
 import (
 	"bytes"
 	"errors"
+	"flag"
 	"math"
 	"os"
 	"os/exec"
@@ -342,5 +343,20 @@ func TestOptionsOmitsEmptyValues(t *testing.T) {
 	}
 	if got := len(Options("http://nb:8080", "tok")); got != 2 {
 		t.Errorf("len(Options(url, token)) = %d, want 2", got)
+	}
+}
+
+func TestBindSharesFlagSetWithExtraFlags(t *testing.T) {
+	fs := flag.NewFlagSet("test", flag.ContinueOnError)
+	f := Bind(fs)
+	extra := fs.Int("extra", 1, "")
+	if err := fs.Parse([]string{"--url", "http://nb:8080", "--token", "tok", "--extra", "5"}); err != nil {
+		t.Fatal(err)
+	}
+	if f.URL != "http://nb:8080" || f.Token != "tok" {
+		t.Errorf("Bind flags = %+v", *f)
+	}
+	if *extra != 5 {
+		t.Errorf("extra = %d, want the caller's own flag parsed alongside Bind's", *extra)
 	}
 }

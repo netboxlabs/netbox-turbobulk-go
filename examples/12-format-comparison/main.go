@@ -16,10 +16,6 @@
 //
 // Or set NETBOX_URL and NETBOX_TOKEN and run without flags.
 //
-// This example takes --count with a nonzero default, and a --skip-cleanup
-// flag with no equivalent in the shared runner.Flags, so — like examples 06
-// and 09 — it registers its own FlagSet rather than calling runner.Parse.
-//
 // This is one of only two examples that use Parquet (the other is 06): the
 // whole point here is comparing it against JSONL, so both examples/internal/
 // jsonlutil and examples/internal/parquetutil are used side by side, which is
@@ -57,8 +53,7 @@ const shortPollInterval = 100 * time.Millisecond
 
 func main() {
 	fs := flag.NewFlagSet("format-comparison", flag.ExitOnError)
-	nbURL := fs.String("url", "", "NetBox URL (or set NETBOX_URL)")
-	token := fs.String("token", "", "API token (or set NETBOX_TOKEN)")
+	f := runner.Bind(fs)
 	count := fs.Int("count", 1000, "Number of rows")
 	prefix := fs.String("prefix", "fmt", "Data prefix")
 	cleanupOnly := fs.Bool("cleanup", false, "Cleanup only")
@@ -66,7 +61,7 @@ func main() {
 	// Parse cannot fail: ExitOnError terminates the process on a bad flag.
 	_ = fs.Parse(os.Args[1:])
 
-	c, err := runner.Client(runner.Flags{URL: *nbURL, Token: *token})
+	c, err := runner.Client(*f)
 	if err != nil {
 		runner.Fatal(err)
 	}

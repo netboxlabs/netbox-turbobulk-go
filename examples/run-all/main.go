@@ -114,15 +114,14 @@ const runTimeout = 180 * time.Second
 
 func main() {
 	fs := flag.NewFlagSet("run-all", flag.ExitOnError)
-	nbURL := fs.String("url", "", "NetBox URL (or set NETBOX_URL)")
-	token := fs.String("token", "", "API token (or set NETBOX_TOKEN)")
+	f := runner.Bind(fs)
 	prefix := fs.String("prefix", "", "Base prefix for created objects (default: a generated ex##### prefix)")
 	skip := fs.String("skip", "", "Comma-separated substrings of example directory names to skip (e.g. \"06,08\")")
 	only := fs.String("only", "", "Comma-separated substrings of example directory names to run exclusively")
 	// Parse cannot fail: ExitOnError terminates the process on a bad flag.
 	_ = fs.Parse(os.Args[1:])
 
-	c, err := turbobulk.New(runner.Options(*nbURL, *token)...)
+	c, err := turbobulk.New(runner.Options(f.URL, f.Token)...)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
 		os.Exit(1)
@@ -148,8 +147,8 @@ func main() {
 	}
 	fmt.Printf("\nRunning %d example(s)...\n", len(selected))
 
-	baseArgs := commonArgs(*nbURL)
-	env := envWithToken(*token)
+	baseArgs := commonArgs(f.URL)
+	env := envWithToken(f.Token)
 
 	var results []exampleResult
 	var cleanups []func()

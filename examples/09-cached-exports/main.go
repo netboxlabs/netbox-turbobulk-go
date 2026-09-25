@@ -23,10 +23,6 @@
 //
 // Prerequisites:
 //   - Some devices must exist in NetBox
-//
-// This example takes --model in addition to --url and --token, which the
-// shared runner.Flags does not carry, so — like examples 03 and 05 — it
-// registers its own FlagSet rather than calling runner.Parse.
 package main
 
 import (
@@ -42,13 +38,12 @@ import (
 
 func main() {
 	fs := flag.NewFlagSet("cached-exports", flag.ExitOnError)
-	nbURL := fs.String("url", "", "NetBox URL (or set NETBOX_URL)")
-	token := fs.String("token", "", "API token (or set NETBOX_TOKEN)")
+	f := runner.Bind(fs)
 	model := fs.String("model", "dcim.device", "Model to export")
 	// Parse cannot fail: ExitOnError terminates the process on a bad flag.
 	_ = fs.Parse(os.Args[1:])
 
-	c, err := runner.Client(runner.Flags{URL: *nbURL, Token: *token})
+	c, err := runner.Client(*f)
 	if err != nil {
 		runner.Fatal(err)
 	}

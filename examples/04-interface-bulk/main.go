@@ -15,11 +15,6 @@
 // Prerequisites:
 //   - Devices must exist in NetBox
 //   - API token with dcim.add_interface permission
-//
-// This example takes flags with no equivalent in the shared runner.Flags
-// (--device-prefix, --device-limit, --interfaces-per-device,
-// --interface-type), so it registers its own FlagSet rather than calling
-// runner.Parse, the same choice example 03 made.
 package main
 
 import (
@@ -60,8 +55,7 @@ var interfaceTypes = map[string][][2]string{
 
 func main() {
 	fs := flag.NewFlagSet("interface-bulk", flag.ExitOnError)
-	nbURL := fs.String("url", "", "NetBox URL (or set NETBOX_URL)")
-	token := fs.String("token", "", "API token (or set NETBOX_TOKEN)")
+	f := runner.Bind(fs)
 	devicePrefix := fs.String("device-prefix", "", "Only add interfaces to devices with this name prefix")
 	deviceLimit := fs.Int("device-limit", 100, "Max devices to process")
 	interfacesPerDevice := fs.Int("interfaces-per-device", 8, "Interfaces per device")
@@ -69,7 +63,7 @@ func main() {
 	// Parse cannot fail: ExitOnError terminates the process on a bad flag.
 	_ = fs.Parse(os.Args[1:])
 
-	c, err := runner.Client(runner.Flags{URL: *nbURL, Token: *token})
+	c, err := runner.Client(*f)
 	if err != nil {
 		runner.Fatal(err)
 	}

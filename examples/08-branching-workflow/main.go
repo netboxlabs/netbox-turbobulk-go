@@ -47,10 +47,6 @@
 // Requirements:
 //   - netbox-branching plugin installed and configured
 //   - TurboBulk plugin installed
-//
-// This example takes --merge, which has no equivalent in the shared
-// runner.Flags, so it registers its own FlagSet rather than calling
-// runner.Parse, the same choice examples 03, 05, and 06 made.
 package main
 
 import (
@@ -83,14 +79,13 @@ const (
 
 func main() {
 	fs := flag.NewFlagSet("branching-workflow", flag.ExitOnError)
-	nbURL := fs.String("url", "", "NetBox URL (or set NETBOX_URL)")
-	token := fs.String("token", "", "API token (or set NETBOX_TOKEN)")
+	f := runner.Bind(fs)
 	merge := fs.Bool("merge", false, "Merge the test branch to main at the end")
 	cleanupFlag := fs.Bool("cleanup", false, "Clean up test branch and data and exit")
 	// Parse cannot fail: ExitOnError terminates the process on a bad flag.
 	_ = fs.Parse(os.Args[1:])
 
-	c, err := runner.Client(runner.Flags{URL: *nbURL, Token: *token})
+	c, err := runner.Client(*f)
 	if err != nil {
 		runner.Fatal(err)
 	}

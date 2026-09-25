@@ -15,8 +15,9 @@ import (
 	"github.com/netboxlabs/netbox-turbobulk-go"
 )
 
-// Flags holds the command-line options common to the examples. An example that
-// needs more can register them on its own FlagSet before calling Parse.
+// Flags holds the command-line options common to the examples. Parse fills all
+// of them. An example with flags of its own calls Bind on its own FlagSet,
+// which fills only URL and Token.
 type Flags struct {
 	URL     string
 	Token   string
@@ -34,16 +35,24 @@ type Flags struct {
 // whose error path needs to be tested or recovered from, so terminating the
 // process is the right response to a usage mistake.
 func Parse(name string, args []string) Flags {
-	var f Flags
 	fs := flag.NewFlagSet(name, flag.ExitOnError)
-	fs.StringVar(&f.URL, "url", "", "NetBox URL (or set NETBOX_URL)")
-	fs.StringVar(&f.Token, "token", "", "API token (or set NETBOX_TOKEN)")
+	f := Bind(fs)
 	fs.StringVar(&f.Prefix, "prefix", name, "name prefix for created objects")
 	fs.IntVar(&f.Count, "count", 0, "number of objects to create")
 	fs.BoolVar(&f.Cleanup, "cleanup", false, "delete objects created by this example and exit")
 	// Parse cannot fail: ExitOnError terminates the process on a bad flag.
 	_ = fs.Parse(args)
-	return f
+	return *f
+}
+
+// Bind registers --url and --token on fs and returns the Flags they fill once
+// fs is parsed. An example that needs flags Parse does not carry, or different
+// defaults for them, registers those on the same fs and parses it itself.
+func Bind(fs *flag.FlagSet) *Flags {
+	var f Flags
+	fs.StringVar(&f.URL, "url", "", "NetBox URL (or set NETBOX_URL)")
+	fs.StringVar(&f.Token, "token", "", "API token (or set NETBOX_TOKEN)")
+	return &f
 }
 
 // Client builds a TurboBulk client from the flags, falling back to the

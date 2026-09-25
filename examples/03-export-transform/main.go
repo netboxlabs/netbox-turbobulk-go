@@ -26,10 +26,6 @@
 //
 // Prerequisites:
 //   - Some sites whose names start with the prefix must exist in NetBox
-//
-// This example takes --filter-prefix in addition to --url and --token, which
-// the shared runner.Flags does not carry, so it registers its own FlagSet
-// rather than calling runner.Parse.
 package main
 
 import (
@@ -48,8 +44,7 @@ import (
 
 func main() {
 	fs := flag.NewFlagSet("export-transform", flag.ExitOnError)
-	url := fs.String("url", "", "NetBox URL (or set NETBOX_URL)")
-	token := fs.String("token", "", "API token (or set NETBOX_TOKEN)")
+	f := runner.Bind(fs)
 	filterPrefix := fs.String("filter-prefix", "", "Only process sites with this name prefix (required)")
 	// Parse cannot fail: ExitOnError terminates the process on a bad flag.
 	_ = fs.Parse(os.Args[1:])
@@ -62,7 +57,7 @@ func main() {
 		os.Exit(2)
 	}
 
-	c, err := runner.Client(runner.Flags{URL: *url, Token: *token})
+	c, err := runner.Client(*f)
 	if err != nil {
 		runner.Fatal(err)
 	}

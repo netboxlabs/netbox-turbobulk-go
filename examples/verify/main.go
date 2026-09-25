@@ -19,10 +19,8 @@
 //
 // Or set NETBOX_URL and NETBOX_TOKEN and run without flags.
 //
-// This program takes --test-data, which has no equivalent in the shared
-// runner.Flags, so it registers its own FlagSet rather than calling
-// runner.Parse. It also builds its client directly with turbobulk.New rather
-// than runner.Client: every check here calls a client method directly and
+// This program builds its client directly with turbobulk.New rather than
+// runner.Client: every check here calls a client method directly and
 // prints its own pass/fail line, so the verbose job-progress logging
 // runner.Client installs would only add noise between the lines this program
 // prints itself — matching the Python original, which never enabled verbose
@@ -52,8 +50,7 @@ import (
 
 func main() {
 	fs := flag.NewFlagSet("verify", flag.ExitOnError)
-	nbURL := fs.String("url", "", "NetBox URL (or set NETBOX_URL)")
-	token := fs.String("token", "", "API token (or set NETBOX_TOKEN)")
+	f := runner.Bind(fs)
 	testData := fs.Bool("test-data", false, "Create and delete test data to verify full functionality")
 	// Parse cannot fail: ExitOnError terminates the process on a bad flag,
 	// and handles --help/-h by printing usage and exiting before any server
@@ -64,7 +61,7 @@ func main() {
 	fmt.Println(strings.Repeat("=", 40))
 	fmt.Println()
 
-	c, err := turbobulk.New(runner.Options(*nbURL, *token)...)
+	c, err := turbobulk.New(runner.Options(f.URL, f.Token)...)
 	if err != nil {
 		fmt.Printf("Configuration error: %v\n", err)
 		fmt.Println()
