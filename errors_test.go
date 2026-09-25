@@ -2,11 +2,18 @@ package turbobulk
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
+	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"unicode/utf8"
+
+	"github.com/netboxlabs/netbox-turbobulk-go/internal/testutil"
 )
 
 func TestAllErrorsUnwrapToSentinel(t *testing.T) {
@@ -57,6 +64,128 @@ func TestAllErrorMessagesArePackagePrefixed(t *testing.T) {
 				t.Errorf("%T.Error() = %q, want a \"turbobulk: \" prefix", tc.err, got)
 			}
 		})
+	}
+}
+
+// TestValidationErrorUnwrapsCause covers the Err field. Without it a
+// ValidationError was a dead end: the cause was formatted into Msg and then
+// dropped, so a caller had nothing to branch on but the message text.
+func TestValidationErrorUnwrapsCause(t *testing.T) {
+	err := &ValidationError{Msg: "turbobulk: opening data file", Err: fs.ErrNotExist}
+
+	if !errors.Is(err, ErrTurboBulk) {
+		t.Error("errors.Is(err, ErrTurboBulk) = false, want true")
+	}
+	if !errors.Is(err, fs.ErrNotExist) {
+		t.Error("errors.Is(err, fs.ErrNotExist) = false, want true")
+	}
+	if got, want := err.Error(), "turbobulk: opening data file: file does not exist"; got != want {
+		t.Errorf("Error() = %q, want %q", got, want)
+	}
+}
+
+// TestValidationErrorWithoutCause pins the nil-Err path. Unwrap must not
+// return a nil element: errors.Is and errors.As treat a nil in the chain as a
+// live match target, so errors.Is(err, nil) would start reporting true.
+func TestValidationErrorWithoutCause(t *testing.T) {
+	err := &ValidationError{Msg: "turbobulk: API token required"}
+
+	if !errors.Is(err, ErrTurboBulk) {
+		t.Error("errors.Is(err, ErrTurboBulk) = false, want true")
+	}
+	if got := err.Error(); got != "turbobulk: API token required" {
+		t.Errorf("Error() = %q, want the bare message", got)
+	}
+	for _, e := range err.Unwrap() {
+		if e == nil {
+			t.Error("Unwrap() contains a nil element")
+		}
+	}
+	//nolint:errorlint // deliberately probing errors.Is against a nil target
+	if errors.Is(err, nil) {
+		t.Error("errors.Is(err, nil) = true, want false")
+	}
+}
+
+// TestLoadMissingFileIsDistinguishable is the end-to-end form of the same
+// point, and the reason the Err field exists: a caller must be able to tell a
+// missing data file from one it is not permitted to read, without matching on
+// message text.
+func TestLoadMissingFileIsDistinguishable(t *testing.T) {
+	dir := t.TempDir()
+
+	missing := filepath.Join(dir, "absent.jsonl")
+
+	unreadable := filepath.Join(dir, "unreadable.jsonl")
+	if err := os.WriteFile(unreadable, []byte("{}\n"), 0o000); err != nil {
+		t.Fatalf("write unreadable file: %v", err)
+	}
+
+	srv := testutil.NewServer(t, func(w http.ResponseWriter, r *http.Request) {
+		t.Errorf("server received %s %s, want no request at all", r.Method, r.URL.Path)
+	})
+	c := mustClient(t, srv.URL, "nbt_k.v")
+
+	t.Run("missing", func(t *testing.T) {
+		_, err := c.Load(context.Background(), "dcim.site", missing)
+
+		var ve *ValidationError
+		if !errors.As(err, &ve) {
+			t.Fatalf("error is %T, want *ValidationError: %v", err, err)
+		}
+		if !errors.Is(err, fs.ErrNotExist) {
+			t.Errorf("errors.Is(err, fs.ErrNotExist) = false, want true: %v", err)
+		}
+		if errors.Is(err, fs.ErrPermission) {
+			t.Errorf("a missing file reported as a permission error: %v", err)
+		}
+		var pe *fs.PathError
+		if !errors.As(err, &pe) {
+			t.Fatalf("errors.As(err, **fs.PathError) = false: %v", err)
+		}
+		if pe.Path != missing {
+			t.Errorf("PathError.Path = %q, want %q", pe.Path, missing)
+		}
+	})
+
+	t.Run("unreadable", func(t *testing.T) {
+		if os.Geteuid() == 0 {
+			t.Skip("running as root, which can read a 0o000 file")
+		}
+		_, err := c.Load(context.Background(), "dcim.site", unreadable)
+
+		if !errors.Is(err, fs.ErrPermission) {
+			t.Errorf("errors.Is(err, fs.ErrPermission) = false, want true: %v", err)
+		}
+		// The old message asserted "data file not found" for every open
+		// failure, which was simply wrong here.
+		if errors.Is(err, fs.ErrNotExist) {
+			t.Errorf("an unreadable file reported as missing: %v", err)
+		}
+	})
+}
+
+// TestValidationErrorUnwrapsEncodingFailures covers the other three sites that
+// used to format a cause into Msg and drop it, so a *json.SyntaxError from a
+// malformed response body is now reachable with errors.As.
+func TestValidationErrorUnwrapsEncodingFailures(t *testing.T) {
+	srv := testutil.NewServer(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte(`{"job_id": not valid json`))
+	})
+	c := mustClient(t, srv.URL, "nbt_k.v")
+
+	_, err := c.JobStatus(context.Background(), "j1")
+
+	var ve *ValidationError
+	if !errors.As(err, &ve) {
+		t.Fatalf("error is %T, want *ValidationError: %v", err, err)
+	}
+	var se *json.SyntaxError
+	if !errors.As(err, &se) {
+		t.Fatalf("errors.As(err, **json.SyntaxError) = false: %v", err)
+	}
+	if !strings.Contains(err.Error(), "turbobulk: decoding response") {
+		t.Errorf("error = %q, want it to say what failed", err)
 	}
 }
 

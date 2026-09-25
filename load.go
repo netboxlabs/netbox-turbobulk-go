@@ -69,7 +69,7 @@ func (c *Client) submitFileJob(ctx context.Context, endpoint, dataPath string, r
 	if r.postHooks != nil {
 		encoded, err := json.Marshal(r.postHooks)
 		if err != nil {
-			return nil, &ValidationError{Msg: fmt.Sprintf("turbobulk: encoding post_hooks: %v", err)}
+			return nil, &ValidationError{Msg: "turbobulk: encoding post_hooks", Err: err}
 		}
 		r.form.Set("post_hooks", string(encoded))
 	}

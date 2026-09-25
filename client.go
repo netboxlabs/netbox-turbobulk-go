@@ -167,7 +167,7 @@ func (c *Client) get(ctx context.Context, rawURL string, params url.Values, out 
 func (c *Client) postJSON(ctx context.Context, rawURL string, body map[string]any) (*http.Response, error) {
 	buf, err := json.Marshal(body)
 	if err != nil {
-		return nil, &ValidationError{Msg: fmt.Sprintf("turbobulk: encoding request body: %v", err)}
+		return nil, &ValidationError{Msg: "turbobulk: encoding request body", Err: err}
 	}
 	req, err := c.newRequest(ctx, http.MethodPost, rawURL, bytes.NewReader(buf))
 	if err != nil {
@@ -182,7 +182,11 @@ func (c *Client) postJSON(ctx context.Context, rawURL string, body map[string]an
 func (c *Client) postMultipart(ctx context.Context, rawURL string, form url.Values, dataPath string) (*http.Response, error) {
 	f, err := os.Open(dataPath)
 	if err != nil {
-		return nil, &ValidationError{Msg: fmt.Sprintf("turbobulk: data file not found: %s", dataPath)}
+		// The *fs.PathError from os.Open already names the path and the
+		// reason, so neither is repeated here. Keeping it as the cause is what
+		// lets a caller tell a missing file from an unreadable one, rather
+		// than string-matching this message.
+		return nil, &ValidationError{Msg: "turbobulk: opening data file", Err: err}
 	}
 
 	pr, pw := io.Pipe()
@@ -288,7 +292,7 @@ func decodeJSON(resp *http.Response, out any) error {
 		return nil
 	}
 	if err := json.Unmarshal(body, out); err != nil {
-		return &ValidationError{Msg: fmt.Sprintf("turbobulk: decoding response: %v", err)}
+		return &ValidationError{Msg: "turbobulk: decoding response", Err: err}
 	}
 	return nil
 }

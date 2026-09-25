@@ -5,6 +5,17 @@ All notable changes to the TurboBulk Client will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Changed
+
+- `ValidationError` gained an `Err` field carrying the underlying cause, and its `Unwrap` now returns `[]error` (`ErrTurboBulk` plus that cause) to match `ConnectionError`. `errors.Is` and `errors.As` are unaffected; only code calling `(*ValidationError).Unwrap()` directly would need to change.
+- The error for an unopenable data file no longer says "data file not found". It reports what was attempted and lets the wrapped `*fs.PathError` supply the path and the reason, so the text is accurate when the file exists but cannot be read.
+
+### Fixed
+
+- Errors that originate in another package are now reachable with `errors.Is` and `errors.As` instead of being formatted into a message and dropped. A data file that cannot be opened carries the `*fs.PathError` from `os.Open`, so `errors.Is(err, fs.ErrNotExist)` distinguishes a missing file from an unreadable one — previously both reported "data file not found" and neither matched `fs.ErrNotExist`. The same applies to the JSON encode/decode failures in `postJSON`, `decodeJSON`, and `post_hooks` encoding, whose `*json.SyntaxError` and friends are now reachable.
+
 ## [0.1.13] - 2026-08-05
 
 ### Changed

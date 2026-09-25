@@ -56,15 +56,38 @@ func (e *JobFailedError) Unwrap() error { return ErrTurboBulk }
 // server, invalid client configuration, a request body that failed to
 // encode, or a response that was missing data or did not match the shape an
 // endpoint promises.
+//
+// Err is the underlying cause when the failure came from another package,
+// and stays reachable through errors.Is and errors.As. A data file that
+// cannot be opened, for instance, carries the *fs.PathError from os.Open, so
+// errors.Is(err, fs.ErrNotExist) distinguishes a missing file from one the
+// process may not read. Err is nil when the failure originates here, such as
+// a required option being absent.
 type ValidationError struct {
 	Msg string
+	Err error
 }
 
-// Error implements the error interface for ValidationError.
-func (e *ValidationError) Error() string { return e.Msg }
+// Error implements the error interface for ValidationError. The cause in Err,
+// when there is one, is appended to Msg — so Msg should not itself repeat what
+// the wrapped error already says.
+func (e *ValidationError) Error() string {
+	if e.Err == nil {
+		return e.Msg
+	}
+	return e.Msg + ": " + e.Err.Error()
+}
 
-// Unwrap reports ErrTurboBulk so errors.Is matches the package sentinel.
-func (e *ValidationError) Unwrap() error { return ErrTurboBulk }
+// Unwrap reports ErrTurboBulk and, when set, the underlying cause, so
+// errors.Is matches the package sentinel and errors such as fs.ErrNotExist
+// alike. Err is omitted rather than returned as a nil element, which
+// errors.Is and errors.As would treat as a match target.
+func (e *ValidationError) Unwrap() []error {
+	if e.Err == nil {
+		return []error{ErrTurboBulk}
+	}
+	return []error{ErrTurboBulk, e.Err}
+}
 
 // ConnectionError reports a transport-level failure. Op names the operation
 // that failed and Err is the underlying error, which stays reachable through

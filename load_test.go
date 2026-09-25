@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"io/fs"
 	"mime"
 	"mime/multipart"
 	"net/http"
@@ -432,8 +433,14 @@ func TestLoadMissingFileFails(t *testing.T) {
 	if !errors.Is(err, ErrTurboBulk) {
 		t.Errorf("error does not unwrap to ErrTurboBulk: %v", err)
 	}
-	if !strings.Contains(err.Error(), "not found") {
-		t.Errorf("error = %q, want it to mention the missing file", err)
+	// Checked by type rather than by matching the message for "not found":
+	// the cause from os.Open is reachable, so there is no need to depend on
+	// wording. See TestLoadMissingFileIsDistinguishable in errors_test.go.
+	if !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("errors.Is(err, fs.ErrNotExist) = false, want true: %v", err)
+	}
+	if !strings.Contains(err.Error(), "/nonexistent/path.jsonl") {
+		t.Errorf("error = %q, want it to name the file", err)
 	}
 }
 
