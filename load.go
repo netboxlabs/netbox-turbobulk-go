@@ -89,8 +89,11 @@ func (c *Client) submitFileJob(ctx context.Context, endpoint, dataPath string, r
 		return nil, err
 	}
 
-	if !r.wait || submitted.JobID == "" {
+	if !r.wait {
 		return &submitted, nil
+	}
+	if submitted.JobID == "" {
+		return nil, &ValidationError{Msg: fmt.Sprintf("turbobulk: no job_id in %s response", r.operationLabel)}
 	}
 	return c.waitForJob(ctx, submitted.JobID, r)
 }

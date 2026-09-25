@@ -436,3 +436,66 @@ func TestLoadMissingFileFails(t *testing.T) {
 		t.Errorf("error = %q, want it to mention the missing file", err)
 	}
 }
+
+// A submit response with no job_id means nothing was queued to wait for, so
+// the waiting path must fail rather than return the zero-valued submit
+// response as a success. The empty body case reaches the same path because
+// decodeJSON treats an empty body as a no-op.
+func TestSubmitWithoutJobIDFailsWhenWaiting(t *testing.T) {
+	bodies := map[string]string{
+		"no job_id":  `{"status":"pending"}`,
+		"empty body": "",
+	}
+	calls := map[string]func(c *Client, path string) (*JobResult, error){
+		"Load": func(c *Client, path string) (*JobResult, error) {
+			return c.Load(context.Background(), "dcim.site", path, WithPollInterval(time.Millisecond))
+		},
+		"Delete": func(c *Client, path string) (*JobResult, error) {
+			return c.Delete(context.Background(), "dcim.site", path, WithPollInterval(time.Millisecond))
+		},
+	}
+	for bodyName, body := range bodies {
+		for callName, call := range calls {
+			t.Run(callName+"/"+bodyName, func(t *testing.T) {
+				srv := testutil.NewServer(t, func(w http.ResponseWriter, r *http.Request) {
+					w.WriteHeader(http.StatusAccepted)
+					w.Write([]byte(body))
+				})
+				c := mustClient(t, srv.URL, "nbt_k.v")
+				path := writeTempData(t, "d.jsonl", "{}\n")
+
+				got, err := call(c, path)
+				if err == nil {
+					t.Fatalf("%s succeeded with result %+v, want an error", callName, got)
+				}
+				var ve *ValidationError
+				if !errors.As(err, &ve) {
+					t.Errorf("error = %T %v, want *ValidationError", err, err)
+				}
+				if !strings.Contains(err.Error(), "job_id") {
+					t.Errorf("error = %q, want it to mention job_id", err)
+				}
+				if n := len(srv.Requests()); n != 1 {
+					t.Errorf("made %d requests, want 1 (no polling without a job ID)", n)
+				}
+			})
+		}
+	}
+}
+
+func TestLoadWithNoWaitReturnsSubmitResponseWithoutJobID(t *testing.T) {
+	srv := testutil.NewServer(t, func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusAccepted)
+		w.Write([]byte(`{"status":"pending"}`))
+	})
+	c := mustClient(t, srv.URL, "nbt_k.v")
+	path := writeTempData(t, "d.jsonl", "{}\n")
+
+	got, err := c.Load(context.Background(), "dcim.site", path, WithNoWait())
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if got.Status != "pending" {
+		t.Errorf("Status = %q, want the unpolled submit response", got.Status)
+	}
+}
