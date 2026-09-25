@@ -196,6 +196,53 @@ func waitForJobFailure(t *testing.T, body string) *JobFailedError {
 	return jf
 }
 
+// TestWaitForJobPropagatesAMidPollServerError covers a poll failing for a reason
+// that is neither deadline: the job was running, then the server answered 500.
+//
+// The distinction matters because the poll loop now reports why polling ended
+// whenever a status request fails, so that a request cut short by the poll
+// timeout is described as a timeout rather than as a transport error. A genuine
+// server failure must fall through that check untouched instead of being
+// relabelled as a timeout.
+func TestWaitForJobPropagatesAMidPollServerError(t *testing.T) {
+	t.Parallel()
+	var calls atomic.Int32
+	srv := testutil.NewServer(t, func(w http.ResponseWriter, r *http.Request) {
+		if calls.Add(1) < 3 {
+			w.Write([]byte(`{"job_id":"j1","status":"running"}`))
+			return
+		}
+		w.WriteHeader(http.StatusInternalServerError)
+		w.Write([]byte(`{"detail":"database is on fire"}`))
+	})
+	c := mustClient(t, srv.URL, "nbt_k.v")
+
+	_, err := c.WaitForJob(context.Background(), "j1",
+		WithPollInterval(time.Millisecond),
+		WithPollTimeout(time.Hour),
+		// Without this the 500 is retried for the default grace window.
+		WithPollFailureGrace(0),
+	)
+
+	var httpErr *HTTPError
+	if !errors.As(err, &httpErr) {
+		t.Fatalf("error is %T, want *HTTPError: %v", err, err)
+	}
+	if httpErr.StatusCode != http.StatusInternalServerError {
+		t.Errorf("StatusCode = %d, want 500", httpErr.StatusCode)
+	}
+	if !strings.Contains(err.Error(), "database is on fire") {
+		t.Errorf("error = %q, want the server's explanation", err)
+	}
+	// Must not be dressed up as a timeout: the hour had barely started.
+	if strings.Contains(err.Error(), "timed out") {
+		t.Errorf("error = %q, a server error was reported as a timeout", err)
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("error = %q, a server error unwraps to DeadlineExceeded", err)
+	}
+}
+
 func TestWaitForJobRespectsPollTimeout(t *testing.T) {
 	t.Parallel()
 	srv := testutil.NewServer(t, func(w http.ResponseWriter, r *http.Request) {

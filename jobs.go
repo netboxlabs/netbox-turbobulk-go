@@ -91,7 +91,21 @@ func (c *Client) waitForJob(ctx context.Context, jobID string, r *request) (*Job
 	}
 
 	start := time.Now()
-	deadline := start.Add(r.pollTimeout)
+
+	// The poll timeout is a deadline on a derived context rather than an instant
+	// compared at the top of each iteration. That is what makes it a cap.
+	//
+	// Comparing an instant only bounded the gaps between polls, so it had two
+	// holes. A status request that never came back was never interrupted, and the
+	// call blocked indefinitely however short the timeout — the deadline was only
+	// consulted once the request returned. And because the check ran before the
+	// next poll rather than when the deadline passed, expiry was noticed one full
+	// poll interval late, after issuing a request the caller had no budget left
+	// for. A context deadline closes both: it applies to each request and to the
+	// wait between them, and fires the moment it expires.
+	pollCtx, cancel := context.WithTimeout(ctx, r.pollTimeout)
+	defer cancel()
+
 	var lastStatus Status
 	// firstFailure marks the start of the current run of failed status reads
 	// and is zeroed by every successful one, so the grace window covers
@@ -101,29 +115,15 @@ func (c *Client) waitForJob(ctx context.Context, jobID string, r *request) (*Job
 	ticker := time.NewTicker(r.pollInterval)
 	defer ticker.Stop()
 
-	timedOut := func() error {
-		return &ConnectionError{
-			Op:  fmt.Sprintf("job %s timed out after %s", jobID, r.pollTimeout),
-			Err: context.DeadlineExceeded,
-		}
-	}
-
 	for {
-		if time.Now().After(deadline) {
-			return nil, timedOut()
-		}
-
-		// The check above runs only between polls, so a status read that
-		// never gets a response would never reach it. Bounding each read by
-		// the same deadline keeps the poll timeout true in that case.
-		readCtx, cancel := context.WithDeadline(ctx, deadline)
-		result, err := c.JobStatus(readCtx, jobID)
-		cancel()
+		result, err := c.JobStatus(pollCtx, jobID)
 		if err != nil {
-			// Checked before the grace window, so a zero grace still reports
-			// the timeout rather than an unreadable status.
-			if ctx.Err() == nil && !time.Now().Before(deadline) {
-				return nil, timedOut()
+			// A cancelled pollCtx surfaces here as a transport error naming the
+			// GET. Report why polling ended instead, which is what the caller
+			// needs to see. Checked before the grace window, so a zero grace
+			// still reports the timeout rather than an unreadable status.
+			if ended := pollEnded(ctx, pollCtx, jobID, r.pollTimeout); ended != nil {
+				return nil, ended
 			}
 			if !retryableStatusErr(ctx, err) {
 				return nil, err
@@ -143,7 +143,7 @@ func (c *Client) waitForJob(ctx context.Context, jobID string, r *request) (*Job
 			// No extra backoff: the ticker already spaces attempts by the
 			// poll interval, and the poll timeout still bounds the whole
 			// wait.
-			if err := awaitTick(ctx, jobID, ticker); err != nil {
+			if err := awaitTick(ctx, pollCtx, jobID, r.pollTimeout, ticker); err != nil {
 				return nil, err
 			}
 			continue
@@ -184,18 +184,21 @@ func (c *Client) waitForJob(ctx context.Context, jobID string, r *request) (*Job
 			return nil, &JobFailedError{Msg: "turbobulk: job failed: " + collapseSpace(msg), Result: result}
 		}
 
-		if err := awaitTick(ctx, jobID, ticker); err != nil {
+		if err := awaitTick(ctx, pollCtx, jobID, r.pollTimeout, ticker); err != nil {
 			return nil, err
 		}
 	}
 }
 
-// awaitTick blocks until the next poll tick, returning a *ConnectionError if
-// the context is canceled first.
-func awaitTick(ctx context.Context, jobID string, ticker *time.Ticker) error {
+// awaitTick blocks until the next poll tick. It returns the error from
+// pollEnded if pollCtx is done first, whether the caller canceled ctx or the
+// poll timeout expired.
+func awaitTick(ctx, pollCtx context.Context, jobID string, pollTimeout time.Duration, ticker *time.Ticker) error {
 	select {
-	case <-ctx.Done():
-		return &ConnectionError{Op: "polling job " + jobID, Err: ctx.Err()}
+	case <-pollCtx.Done():
+		// pollCtx being done means one of pollEnded's two causes applies, so
+		// it cannot return nil here.
+		return pollEnded(ctx, pollCtx, jobID, pollTimeout)
 	case <-ticker.C:
 		return nil
 	}
@@ -237,4 +240,22 @@ func retryableStatusErr(ctx context.Context, err error) bool {
 
 	var connErr *ConnectionError
 	return errors.As(err, &connErr)
+}
+
+// pollEnded reports why polling stopped, or nil if it has not stopped.
+//
+// pollCtx is the caller's ctx plus the poll timeout, so the two are told apart by
+// which one is done: a finished pollCtx under a still-live ctx means this
+// package's own deadline expired rather than the caller giving up.
+func pollEnded(ctx, pollCtx context.Context, jobID string, pollTimeout time.Duration) error {
+	if ctx.Err() != nil {
+		return &ConnectionError{Op: "polling job " + jobID, Err: ctx.Err()}
+	}
+	if pollCtx.Err() != nil {
+		return &ConnectionError{
+			Op:  fmt.Sprintf("job %s timed out after %s", jobID, pollTimeout),
+			Err: context.DeadlineExceeded,
+		}
+	}
+	return nil
 }

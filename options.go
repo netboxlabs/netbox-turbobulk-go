@@ -432,9 +432,17 @@ func WithPollInterval(d time.Duration) PollOption {
 }
 
 // WithPollTimeout caps how long a job is polled before the call gives up.
-// Defaults to one hour. Context cancellation is honored independently;
-// whichever fires first ends the poll. It must be positive; otherwise the
-// call fails with a *ValidationError before sending any request.
+// Defaults to one hour.
+//
+// The cap is applied as a deadline on the context the status requests are made
+// with, so it bounds the call as a whole rather than only the gaps between polls:
+// a request still in flight when it expires is cancelled, and the call returns
+// then rather than at the next poll. Giving up produces a *ConnectionError
+// wrapping context.DeadlineExceeded.
+//
+// Context cancellation is honored independently; whichever fires first ends the
+// poll. It must be positive; otherwise the call fails with a *ValidationError
+// before sending any request.
 func WithPollTimeout(d time.Duration) PollOption {
 	return pollOpt(func(r *request) { r.pollTimeout = d })
 }

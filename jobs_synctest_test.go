@@ -23,6 +23,7 @@ package turbobulk
 import (
 	"bytes"
 	"context"
+	"errors"
 	"io"
 	"net/http"
 	"strings"
@@ -118,6 +119,7 @@ func TestDefaultPollTimeoutIsOneHour(t *testing.T) {
 			return http.StatusOK, runningJob
 		})
 
+		start := time.Now()
 		var err error
 		done := make(chan struct{})
 		go func() {
@@ -134,8 +136,8 @@ func TestDefaultPollTimeoutIsOneHour(t *testing.T) {
 		default:
 		}
 
-		// And finished once the hour is up.
-		time.Sleep(2 * time.Second)
+		// And finished exactly on the hour, not a poll interval later.
+		time.Sleep(time.Second)
 		synctest.Wait()
 		select {
 		case <-done:
@@ -143,51 +145,51 @@ func TestDefaultPollTimeoutIsOneHour(t *testing.T) {
 			t.Fatal("WaitForJob still polling after the one-hour default elapsed")
 		}
 		<-done // already closed; makes the goroutine's exit explicit
+		if elapsed := time.Since(start); elapsed != time.Hour {
+			t.Errorf("gave up after %s, want exactly 1h", elapsed)
+		}
 		if err == nil || !strings.Contains(err.Error(), "timed out") {
 			t.Errorf("err = %v, want a timeout", err)
 		}
 	})
 }
 
-// TestPollTimeoutOvershootsByOnePollInterval pins what the poll timeout actually
-// does, which is not quite what WithPollTimeout's doc comment promises.
+// TestPollTimeoutFiresAtTheDeadline pins that the poll timeout is a cap.
 //
-// waitForJob tests `time.Now().After(deadline)` at the top of each iteration.
-// At the deadline itself After is false, so it polls once more — a request issued
-// after the caller's budget has already run out — then waits a full interval
-// before noticing. The timeout therefore fires at deadline + pollInterval rather
-// than at the deadline, and "caps how long a job is polled" is off by an interval.
+// It used to overshoot by up to a full poll interval, because waitForJob compared
+// time.Now().After(deadline) at the top of each iteration: at the deadline itself
+// After is false, so it issued another request the caller had no budget left for
+// and then waited an interval before noticing. A 10-minute timeout with a
+// 5-minute interval gave up at 15. Expressing the timeout as a context deadline
+// makes it fire when it expires.
 //
-// With the defaults (1s interval, 1h timeout) the overshoot is a second in an
-// hour and nobody would notice. It is proportionally worse the coarser the
-// interval: a 10-minute timeout with a 5-minute interval gives up at 15 minutes.
-//
-// This test encodes the real behaviour rather than the intended behaviour, so the
-// suite is honest about it and the diff shows the improvement when it is fixed.
-// It was found by giving these tests a deterministic clock — no wall-clock test
-// could assert *when* a timeout fires.
-func TestPollTimeoutOvershootsByOnePollInterval(t *testing.T) {
+// The intervals below include ones that divide the timeout exactly and one that
+// does not, because those are different cases: when a tick and the deadline land
+// on the same instant, select has two ready cases and picks at random. The
+// elapsed time is the same either way — a poll starting on an expired context
+// fails immediately — which is why this asserts elapsed rather than a poll count.
+func TestPollTimeoutFiresAtTheDeadline(t *testing.T) {
 	t.Parallel()
-	cases := []struct {
-		interval, timeout, wantElapsed time.Duration
-	}{
-		{time.Second, 30 * time.Minute, 30*time.Minute + time.Second},
-		{5 * time.Minute, 10 * time.Minute, 15 * time.Minute},
-		{time.Minute, time.Minute, 2 * time.Minute},
+	cases := []struct{ interval, timeout time.Duration }{
+		{time.Second, 30 * time.Minute},
+		{5 * time.Minute, 10 * time.Minute},
+		{time.Minute, time.Minute},
+		{7 * time.Second, time.Minute}, // does not divide evenly
 	}
 	for _, tc := range cases {
 		t.Run(tc.interval.String()+"/"+tc.timeout.String(), func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
-				c, calls := syntheticClient(t, func(int64) (int, string) {
+				c, _ := syntheticClient(t, func(int64) (int, string) {
 					return http.StatusOK, runningJob
 				})
 
 				start := time.Now()
 				var elapsed time.Duration
+				var err error
 				done := make(chan struct{})
 				go func() {
 					defer close(done)
-					_, _ = c.WaitForJob(context.Background(), "j1",
+					_, err = c.WaitForJob(context.Background(), "j1",
 						WithPollInterval(tc.interval),
 						WithPollTimeout(tc.timeout),
 					)
@@ -195,18 +197,99 @@ func TestPollTimeoutOvershootsByOnePollInterval(t *testing.T) {
 				}()
 
 				<-done
-				if elapsed != tc.wantElapsed {
-					t.Errorf("gave up after %s, want %s (deadline %s + one %s interval)",
-						elapsed, tc.wantElapsed, tc.timeout, tc.interval)
+				if elapsed != tc.timeout {
+					t.Errorf("gave up after %s, want exactly %s", elapsed, tc.timeout)
 				}
-				// The last of those polls went out after the deadline had passed.
-				wantPolls := int64(tc.timeout/tc.interval) + 1
-				if got := calls.Load(); got != wantPolls {
-					t.Errorf("polls = %d, want %d", got, wantPolls)
+				if !errors.Is(err, context.DeadlineExceeded) {
+					t.Errorf("err = %v, want it to unwrap to context.DeadlineExceeded", err)
+				}
+				if err == nil || !strings.Contains(err.Error(), "timed out after "+tc.timeout.String()) {
+					t.Errorf("err = %v, want it to name the timeout", err)
 				}
 			})
 		})
 	}
+}
+
+// TestNoRequestIsIssuedAfterTheDeadline covers the wasted request the overshoot
+// caused: the old loop polled once more at the deadline before giving up.
+//
+// The interval is chosen not to divide the timeout, so no tick coincides with the
+// deadline and the count is deterministic. Polls land at 0s, 7s … 56s; the next
+// would be 63s, past the 60s deadline, so nine is every poll the budget allows
+// and a tenth would be one the caller did not pay for.
+func TestNoRequestIsIssuedAfterTheDeadline(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		c, calls := syntheticClient(t, func(int64) (int, string) {
+			return http.StatusOK, runningJob
+		})
+
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			_, _ = c.WaitForJob(context.Background(), "j1",
+				WithPollInterval(7*time.Second),
+				WithPollTimeout(time.Minute),
+			)
+		}()
+
+		<-done
+		if got := calls.Load(); got != 9 {
+			t.Errorf("polls = %d, want 9 (at 0s,7s..56s; a 10th would be past the deadline)", got)
+		}
+	})
+}
+
+// TestPollTimeoutBoundsAHangingRequest is the severe half of the same defect, and
+// the reason it was worth fixing rather than documenting.
+//
+// Comparing an instant between polls meant the timeout was only ever consulted
+// after a request returned. A server that accepted the connection and never
+// answered was therefore never interrupted: WithPollTimeout(5s) blocked forever,
+// because "forever" is spent inside a request rather than between them. The
+// client sets no HTTP timeout of its own, so nothing else bounded it either.
+func TestPollTimeoutBoundsAHangingRequest(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		c, err := New(
+			WithBaseURL("https://nb.example.test"),
+			WithToken("nbt_k.v"),
+			WithHTTPClient(&http.Client{Transport: roundTripFunc(
+				func(r *http.Request) (*http.Response, error) {
+					// A server that accepts the request and never responds.
+					<-r.Context().Done()
+					return nil, r.Context().Err()
+				})}),
+		)
+		if err != nil {
+			t.Fatalf("New: %v", err)
+		}
+
+		start := time.Now()
+		var elapsed time.Duration
+		var waitErr error
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			_, waitErr = c.WaitForJob(context.Background(), "j1",
+				WithPollInterval(time.Second),
+				WithPollTimeout(5*time.Second),
+			)
+			elapsed = time.Since(start)
+		}()
+
+		<-done
+		if elapsed != 5*time.Second {
+			t.Errorf("returned after %s, want 5s", elapsed)
+		}
+		if !errors.Is(waitErr, context.DeadlineExceeded) {
+			t.Errorf("err = %v, want it to unwrap to context.DeadlineExceeded", waitErr)
+		}
+		if waitErr == nil || !strings.Contains(waitErr.Error(), "timed out") {
+			t.Errorf("err = %v, want the timeout error rather than a transport error", waitErr)
+		}
+	})
 }
 
 // TestContextDeadlineAndPollTimeoutRace pins the claim in WithPollTimeout's doc
@@ -214,11 +297,9 @@ func TestPollTimeoutOvershootsByOnePollInterval(t *testing.T) {
 // ends the poll." Both orderings are checked, which needs the two deadlines far
 // enough apart to distinguish — impossible to do quickly with a real clock.
 //
-// The context path is exact, because it is a select case that wakes the moment
-// the context is done. The poll-timeout path carries the one-interval overshoot
-// described on TestPollTimeoutOvershootsByOnePollInterval, which is visible here
-// as 11m for a 10m timeout with a 1m interval. The claim still holds either way:
-// the earlier of the two is what ends the call.
+// Both paths are exact: the poll timeout is now a deadline on a context derived
+// from the caller's, so a single select wakes on whichever of the two expires
+// first and neither overshoots.
 func TestContextDeadlineAndPollTimeoutRace(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
@@ -229,7 +310,7 @@ func TestContextDeadlineAndPollTimeoutRace(t *testing.T) {
 		wantErr     string
 	}{
 		{"context wins", 10 * time.Minute, time.Hour, 10 * time.Minute, "context deadline exceeded"},
-		{"poll timeout wins", time.Hour, 10 * time.Minute, 11 * time.Minute, "timed out"},
+		{"poll timeout wins", time.Hour, 10 * time.Minute, 10 * time.Minute, "timed out"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
