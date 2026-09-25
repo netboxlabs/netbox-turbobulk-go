@@ -130,7 +130,7 @@ func run(ctx context.Context, c *turbobulk.Client, devicePrefix string, deviceLi
 	fmt.Println(rule)
 	fmt.Printf("Status:       %s\n", result.Status)
 	fmt.Printf("Rows:         %s\n", rowsAffected(result))
-	fmt.Printf("Duration:     %ss\n", durationSeconds(result))
+	fmt.Printf("Duration:     %ss\n", runner.Duration(result))
 
 	if throughput, ok := interfacesPerSecond(result); ok {
 		fmt.Printf("Throughput:   %.0f interfaces/sec\n", throughput)
@@ -195,15 +195,6 @@ func rowsAffected(result *turbobulk.JobResult) string {
 		return "N/A"
 	}
 	return strconv.Itoa(result.Data.RowsAffected)
-}
-
-// durationSeconds formats a job's duration, or "N/A" if the server did not
-// report one.
-func durationSeconds(result *turbobulk.JobResult) string {
-	if result.DurationSeconds == nil {
-		return "N/A"
-	}
-	return fmt.Sprintf("%g", *result.DurationSeconds)
 }
 
 // interfacesPerSecond computes rows/duration the way the Python original

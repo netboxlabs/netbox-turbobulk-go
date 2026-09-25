@@ -325,3 +325,13 @@ func TestComma(t *testing.T) {
 		t.Errorf("Comma(int 34816) = %q", got)
 	}
 }
+
+func TestDuration(t *testing.T) {
+	if got := Duration(&turbobulk.JobResult{}); got != "N/A" {
+		t.Errorf("Duration(no duration) = %q, want N/A", got)
+	}
+	d := 1.25
+	if got := Duration(&turbobulk.JobResult{DurationSeconds: &d}); got != "1.25" {
+		t.Errorf("Duration(1.25) = %q", got)
+	}
+}

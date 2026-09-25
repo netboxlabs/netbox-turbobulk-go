@@ -88,7 +88,7 @@ func run(ctx context.Context, c *turbobulk.Client, f runner.Flags) error {
 	fmt.Printf("Status:       %s\n", result.Status)
 	fmt.Printf("Rows:         %s\n", rowsAffected(result))
 	fmt.Printf("Tags:         %s\n", tagsProcessed(result))
-	fmt.Printf("Duration:     %ss\n", durationSeconds(result))
+	fmt.Printf("Duration:     %ss\n", runner.Duration(result))
 	fmt.Printf("\nView your devices at: %s/dcim/devices/?q=%s\n", c.BaseURL, f.Prefix)
 	return nil
 }
@@ -293,13 +293,4 @@ func tagsProcessed(result *turbobulk.JobResult) string {
 		return "N/A"
 	}
 	return strconv.Itoa(result.Data.TagsProcessed)
-}
-
-// durationSeconds formats a job's duration, or "N/A" if the server did not
-// report one.
-func durationSeconds(result *turbobulk.JobResult) string {
-	if result.DurationSeconds == nil {
-		return "N/A"
-	}
-	return fmt.Sprintf("%g", *result.DurationSeconds)
 }

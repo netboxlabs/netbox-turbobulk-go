@@ -168,7 +168,7 @@ func run(ctx context.Context, c *turbobulk.Client, filterPrefix string) error {
 	runner.Section(os.Stdout, "ETL WORKFLOW COMPLETE!")
 	fmt.Printf("Status:       %s\n", loadResult.Status)
 	fmt.Printf("Rows updated: %s\n", rowsAffected(loadResult))
-	fmt.Printf("Duration:     %ss\n", durationSeconds(loadResult))
+	fmt.Printf("Duration:     %ss\n", runner.Duration(loadResult))
 	fmt.Printf("\nView changes at: %s/dcim/sites/\n", c.BaseURL)
 
 	// Verify changes by re-exporting (optional - main workflow is complete).
@@ -281,13 +281,4 @@ func rowsAffected(result *turbobulk.JobResult) string {
 		return "N/A"
 	}
 	return fmt.Sprintf("%d", result.Data.RowsAffected)
-}
-
-// durationSeconds formats a job's duration, or "N/A" if the server did not
-// report one.
-func durationSeconds(result *turbobulk.JobResult) string {
-	if result.DurationSeconds == nil {
-		return "N/A"
-	}
-	return fmt.Sprintf("%g", *result.DurationSeconds)
 }
