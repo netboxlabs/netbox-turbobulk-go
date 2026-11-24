@@ -1,0 +1,88 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  lint:
+    name: Lint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: parquet/go.mod
+          cache-dependency-path: |
+            go.sum
+            parquet/go.sum
+            e2e/go.sum
+            examples/go.sum
+      - name: gofumpt
+        run: |
+          go install mvdan.cc/gofumpt@latest
+          make fmt-check
+      - name: golangci-lint (root)
+        uses: golangci/golangci-lint-action@v8
+        with:
+          version: v2.15.0
+      - name: golangci-lint (parquet)
+        uses: golangci/golangci-lint-action@v8
+        with:
+          version: v2.15.0
+          working-directory: parquet
+      - name: golangci-lint (e2e)
+        uses: golangci/golangci-lint-action@v8
+        with:
+          version: v2.15.0
+          working-directory: e2e
+          args: --build-tags e2e
+      - name: golangci-lint (examples)
+        uses: golangci/golangci-lint-action@v8
+        with:
+          version: v2.15.0
+          working-directory: examples
+
+  test:
+    name: Test (Go ${{ matrix.go }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # Oldest supported toolchain for the root module, plus current stable.
+        go: ["1.22", "stable"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: ${{ matrix.go }}
+      - name: Zero-dependency guard
+        run: make deps-check
+      - name: Tidy check (root)
+        run: go mod tidy -diff
+      - name: Unit tests (race)
+        run: go test -count=1 -race -coverprofile=coverage.out ./...
+      - name: Coverage summary
+        run: go tool cover -func=coverage.out | tail -1
+      - name: Parquet module
+        if: matrix.go == 'stable'
+        run: |
+          cd parquet
+          go mod tidy -diff
+          go test -count=1 -race ./...
+      - name: e2e suite compiles
+        if: matrix.go == 'stable'
+        run: |
+          cd e2e
+          go mod tidy -diff
+          go vet -tags e2e ./...
+      - name: Examples build
+        if: matrix.go == 'stable'
+        run: |
+          cd examples
+          go mod tidy -diff
+          go build ./...
