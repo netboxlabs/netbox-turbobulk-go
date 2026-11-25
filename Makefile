@@ -44,7 +44,7 @@ tidy: ## go mod tidy every module
 	@for m in $(MODULES); do (cd $$m && $(GO) mod tidy); done
 
 tidy-check: ## Fail if go mod tidy would change anything
-	@for m in $(MODULES); do (cd $$m && $(GO) mod tidy -diff) || exit 1; done
+	@for m in $(MODULES); do (cd $$m && $(GO) mod tidy && git diff --exit-code -- go.mod go.sum) || exit 1; done
 
 deps-check: ## Guard: the root module must stay free of third-party dependencies
 	@deps=$$($(GO) list -m all | grep -v '^github.com/netboxlabs/netbox-turbobulk-go$$' || true); \
