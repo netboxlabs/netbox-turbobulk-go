@@ -321,7 +321,6 @@ func TestLoadValidationModes(t *testing.T) {
 
 	// Validation findings in a dry run come from the pre-validation rules only;
 	// full validation needs merged rows, so the server skips it for dry runs.
-	// (Full validation is also a no-op for inserts today: TRB-49.)
 	dry, err := env.Client.Validate(ctx(t), turbobulk.LoadRequest{
 		Model: "dcim.site", ValidationMode: turbobulk.ValidationFull,
 		DataPath: writeRows(t, []siteRow{{Name: prefix + "-2", Slug: prefix + "-2", Status: "not-a-status"}}),

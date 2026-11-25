@@ -218,7 +218,6 @@ idempotent is retried on `429`/`502`/`503`/`504` and transport errors.
 | Symptom | Cause | Solution |
 |---|---|---|
 | Always a fresh export | Data changed since the last one | Expected: any change to the model invalidates its cache entries |
-| Filtered export never cached | Server defect TRB-47 (row-count check compares the model total to the filtered count) | Works, just runs a job each time; fixed in a future server release |
 | Want a fresh export | — | `ForceRefresh: true` |
 | Want to know if anything changed | — | `CheckExportCache`, or send `ClientCacheKey` + `ClientCacheVersion` for a `304` |
 
@@ -259,17 +258,6 @@ Failed jobs carry a parsed PostgreSQL diagnosis:
 Operations are atomic: if any row fails, the whole job rolls back. No partial data is
 committed, NetBox stays consistent, and you can retry after fixing the input. Dry runs
 never write.
-
-## Known server defects
-
-Observed on TurboBulk 0.4.x while building this client; each is tracked in Linear and
-handled in the e2e suite so it stays visible until fixed.
-
-| Ticket | Symptom | Workaround |
-|---|---|---|
-| TRB-47 | Filtered exports are never served from cache (the delete-detection row count compares the model total with the filtered count) | Unfiltered exports cache normally; filtered ones still work, they just always run a job |
-| TRB-48 | Delete dry runs fail with `TransactionManagementError` (result written after the rollback marker inside the atomic block) | Use a load dry run for validation; for deletes, count with `RESTGet` or export first |
-| TRB-49 | `ValidationFull` validates nothing on plain inserts (the staging table has no primary keys yet); upserts by primary key are validated. Per-row full-validation errors are not returned | Dry-run + REST spot check for inserts; `ValidationFull` on upserts |
 
 ## Getting help
 

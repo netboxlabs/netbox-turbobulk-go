@@ -189,13 +189,8 @@ Models that benefit most: `dcim.cable` (profile compatibility, endpoints), `dcim
 (site/location/rack consistency, rack position, primary IPs), `dcim.interface` (LAG and
 parent rules), console and power ports, `circuits.circuittermination`.
 
-Two things to know about full validation today:
-
-- It needs merged rows, so the server **skips it in dry runs**: a `Validate` with
-  `ValidationFull` reports pre-validation findings only.
-- On current servers it validates upserts by primary key but is a no-op for plain inserts
-  (tracked as TRB-49). Until that is fixed, treat `ValidationFull` as covering updates, and
-  validate inserts another way (dry run + a REST spot check, or load a small sample).
+Full validation needs merged rows, so the server **skips it in dry runs**: a `Validate`
+with `ValidationFull` reports pre-validation findings only. Run it on the real load.
 
 ### What is always enforced
 
@@ -443,10 +438,6 @@ if cond.NotModified { ... }
 // Bypass the cache
 fresh, err := client.Export(ctx, turbobulk.ExportRequest{Model: "dcim.device", ForceRefresh: true})
 ```
-
-Note for current servers: a *filtered* export whose row count differs from the model's
-total row count is never served from cache (TRB-47); it still works, it just always runs a
-job. Unfiltered exports cache as described.
 
 ## NetBox Branching
 

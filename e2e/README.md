@@ -74,5 +74,5 @@ tl = Token(user=lim, write_enabled=True); tl.save(); print("token_limited", f"nb
 | `jobs_rest_e2e_test.go` | GetJob errors, WaitForJob timeout and cancellation, REST helpers and pagination, ObjectTypeID |
 | `branch_e2e_test.go` | Branch-scoped load, export and delete with netbox-branching |
 
-Known server defects are skipped or logged with an explanation naming the
-cause; see `docs/design.md`.
+Tests that depend on behaviour the target server version does not yet provide
+skip or log with an explanation of what was observed.

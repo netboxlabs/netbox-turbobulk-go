@@ -8,8 +8,7 @@ All notable changes to this project are documented here. The format follows
 
 ## [0.1.0] - 2026-11-24
 
-First release of the official Go client for the TurboBulk NetBox plugin,
-consolidating the NetBox Labs draft and the client contributed by CoreWeave.
+First release of the official Go client for the TurboBulk NetBox plugin.
 
 ### Added
 
@@ -47,4 +46,4 @@ consolidating the NetBox Labs draft and the client contributed by CoreWeave.
   with a topology generator, post-hooks, branching, cached exports,
   validation, event streams, Parquet round trip), plus `verify` and `run-all`.
 - Documentation set mirroring the Python client's: quick start, user guide,
-  client guide, server API reference, branching, troubleshooting, design notes.
+  client guide, branching, troubleshooting.

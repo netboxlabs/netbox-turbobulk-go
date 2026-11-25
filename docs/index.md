@@ -11,15 +11,14 @@ High-performance bulk data operations for NetBox, from Go.
 
 - **[Client Library](client.md)** — configuring the client, every operation, errors, progress, timeouts, helpers
 - **[User Guide](user-guide.md)** — when to use TurboBulk, what it bypasses, validation modes, hooks, runbooks
-- **[API Reference](api-reference.md)** — the server's HTTP endpoints, parameters and payloads
 - **[Branching](branching.md)** — netbox-branching integration
-- **[Design Notes](design.md)** — why the client is shaped the way it is, and server behaviours it accommodates
 
 ## Support
 
 - **[Troubleshooting](troubleshooting.md)** — common errors and how to resolve them
 - **[Changelog](../CHANGELOG.md)** — release history
 - **[End-to-end suite](../e2e/README.md)** — how the client is verified against a real NetBox
+- **[TurboBulk documentation](https://netboxlabs.com/docs/netbox-cloud/turbobulk/)** — the server side: endpoints, configuration, limits
 
 ## Quick links
 
@@ -30,7 +29,7 @@ High-performance bulk data operations for NetBox, from Go.
 | See working code | [Examples](../examples/) |
 | Configure retries, timeouts, logging | [Client — Configuration](client.md#configuration) |
 | Handle errors idiomatically | [Client — Errors](client.md#errors) |
-| Learn the HTTP endpoints | [API Reference](api-reference.md) |
+| Learn about the server side (configuration, endpoints, limits) | [TurboBulk documentation](https://netboxlabs.com/docs/netbox-cloud/turbobulk/) |
 | Understand post-operation hooks | [User Guide — Post-operation hooks](user-guide.md#post-operation-hooks) |
 | Use export caching well | [Client — Exports](client.md#exports-and-the-cache) |
 | Use Parquet | [Client — Parquet](client.md#parquet) |

@@ -119,11 +119,10 @@ func TestExportRoundTripAndCache(t *testing.T) {
 	}
 }
 
-// filteredCacheBug describes a TurboBulk server defect observed during
-// development (tracked as TRB-47): cache validation compares the model's total row count with the
-// cache entry's (filtered) row count to detect deletes, so a filtered export
-// whose row count differs from the table size is never served from cache.
-const filteredCacheBug = "TurboBulk server bug TRB-47: filtered export caches are invalidated by the global row-count check (has_model_changed cached_row_count)"
+// filteredCacheBug names the condition where a repeated filtered export is not
+// served from cache. Some TurboBulk versions re-run the job whenever the
+// export's row count differs from the model's total row count.
+const filteredCacheBug = "this TurboBulk version does not serve filtered exports from cache"
 
 // TestExportCacheHitConditionalAndProbe exercises the cache-hit paths with an
 // unfiltered export, which the row-count check cannot spoil. extras.tag is

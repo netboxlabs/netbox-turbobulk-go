@@ -187,11 +187,10 @@ timeout expires. Uploads are sent exactly once.
 - [Quick Start](docs/quickstart.md) — first load in five minutes
 - [Client Library](docs/client.md) — configuration, every operation, errors, progress, helpers
 - [User Guide](docs/user-guide.md) — when to use TurboBulk, what it bypasses, validation modes, hooks, runbooks
-- [API Reference](docs/api-reference.md) — the server's HTTP endpoints
 - [Branching](docs/branching.md) — netbox-branching integration
 - [Troubleshooting](docs/troubleshooting.md) — errors and resolutions
-- [Design Notes](docs/design.md) — decisions behind the client
 - [Examples](examples/) and the [end-to-end suite](e2e/README.md)
+- [TurboBulk documentation](https://netboxlabs.com/docs/netbox-cloud/turbobulk/) for the server side
 
 ## Coming from the Python client
 
@@ -209,7 +208,7 @@ timeout expires. Uploads are sent exactly once.
 | `progress_callback=` | `Progress: func(turbobulk.Progress)` or `WithProgress` |
 | `write_jsonl(path, rows)` | `turbobulk.WriteJSONL(path, rows)` |
 
-Behavioural differences are deliberate and documented in [docs/design.md](docs/design.md).
+Differences from the Python client are deliberate: request structs instead of keyword arguments, `*bool` for server-defaulted switches, typed errors with `errors.Is`/`errors.As`, and contexts for cancellation and timeouts.
 
 ## Repository layout
 

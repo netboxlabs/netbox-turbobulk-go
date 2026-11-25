@@ -149,7 +149,7 @@ if err := result.Err(); err != nil {
 ## Next steps
 
 1. **Explore the [examples](../examples/)**: device inventories with FK resolution, export → transform → upsert, validation patterns, cached exports, post-hooks, branching, Parquet.
-2. **Read the docs**: the [Client Library](client.md) reference, the [User Guide](user-guide.md) on what TurboBulk bypasses, and the [API Reference](api-reference.md).
+2. **Read the docs**: the [Client Library](client.md) reference, the [User Guide](user-guide.md) on what TurboBulk bypasses, and the [TurboBulk documentation](https://netboxlabs.com/docs/netbox-cloud/turbobulk/) for the server side.
 3. **Understand the trade-offs**: webhooks and event rules fire asynchronously after the job; use TurboBulk for bulk (thousands of rows) and the REST API for interactive changes.
 4. **Use the export cache**: repeated exports of unchanged data are served from cache; send `ClientCacheKey` and `ClientCacheVersion` to get a `304` instead of a download, or `CheckExportCache` to ask whether anything changed.
 
