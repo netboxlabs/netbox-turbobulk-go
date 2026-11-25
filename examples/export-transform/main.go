@@ -32,6 +32,11 @@ func main() {
 	status := flag.String("status", "planned", "new status for the matching sites")
 	flag.Parse()
 
+	// An empty prefix would match every site in the instance and rewrite all
+	// of them; refuse rather than guess.
+	if strings.TrimSpace(flags.Prefix) == "" {
+		exampleutil.Exit(fmt.Errorf("--prefix is required: it selects the sites to transform"))
+	}
 	client, err := flags.Client("export-transform")
 	if err != nil {
 		exampleutil.Exit(err)
