@@ -181,6 +181,18 @@ Retries apply only to idempotent calls (GET, export submission, polls) on 429/50
 and transport errors, honour `Retry-After`, and never fire after the request's own
 timeout expires. Uploads are sent exactly once.
 
+## Documentation
+
+- [Documentation index](docs/index.md)
+- [Quick Start](docs/quickstart.md) — first load in five minutes
+- [Client Library](docs/client.md) — configuration, every operation, errors, progress, helpers
+- [User Guide](docs/user-guide.md) — when to use TurboBulk, what it bypasses, validation modes, hooks, runbooks
+- [API Reference](docs/api-reference.md) — the server's HTTP endpoints
+- [Branching](docs/branching.md) — netbox-branching integration
+- [Troubleshooting](docs/troubleshooting.md) — errors and resolutions
+- [Design Notes](docs/design.md) — decisions behind the client
+- [Examples](examples/) and the [end-to-end suite](e2e/README.md)
+
 ## Coming from the Python client
 
 | Python (`turbobulk_client`) | Go |

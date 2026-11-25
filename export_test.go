@@ -483,3 +483,43 @@ func TestSniffDownloadEnvelope(t *testing.T) {
 		t.Error("large body mishandled")
 	}
 }
+
+// Older servers (before cache versioning) answer cache hits without
+// cache_version / cache_created_at and report jobs without cache_* keys. The
+// client must degrade gracefully rather than fail or invent values.
+func TestExportOlderServerShapes(t *testing.T) {
+	srv := newExportServer(t)
+	hitWithoutVersion := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost && r.URL.Path == "/api/plugins/turbobulk/export/" {
+			w.Header().Set("Content-Type", "application/json")
+			w.Write([]byte(`{"status":"completed","cached":true,"cache_key":"k1","download_url":"/api/plugins/turbobulk/cache/k1/download/","file_size_bytes":123,"row_count":5,"model":"dcim.site"}`))
+			return
+		}
+		srv.handler().ServeHTTP(w, r)
+	})
+	client, _ := newTestClient(t, hitWithoutVersion)
+	result, err := client.Export(context.Background(), ExportRequest{Model: "dcim.site", NoDownload: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !result.Cached || result.CacheKey != "k1" || result.CacheVersion != "" || result.CacheCreatedAt != nil || result.RowCount != 5 {
+		t.Errorf("older cache hit = %+v", result)
+	}
+
+	// A job that did not store a cache entry must not report a key/version.
+	notStored := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/plugins/turbobulk/jobs/job-1/" {
+			w.Write([]byte(`{"job_id":"job-1","status":"completed","download_url":"/api/plugins/turbobulk/jobs/job-1/download/","data":{"model":"dcim.site","rows_exported":5,"cache_stored":false}}`))
+			return
+		}
+		srv.handler().ServeHTTP(w, r)
+	})
+	client, _ = newTestClient(t, notStored)
+	result, err = client.Export(context.Background(), ExportRequest{Model: "dcim.site", NoDownload: true, PollInterval: time.Millisecond})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.CacheKey != "" || result.CacheVersion != "" || result.CacheStored == nil || *result.CacheStored || result.RowCount != 5 {
+		t.Errorf("not-stored job = %+v", result)
+	}
+}

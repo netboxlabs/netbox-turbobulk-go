@@ -153,10 +153,10 @@ func TestDeleteMissingKeyColumnDeletesNothing(t *testing.T) {
 }
 
 // deleteDryRunBug describes a TurboBulk server defect observed during
-// development: BulkDeleteJob writes its result inside the atomic block it has
+// development (tracked as TRB-48): BulkDeleteJob writes its result inside the atomic block it has
 // just marked for rollback, so every delete dry run ends with Django's
 // TransactionManagementError. Load dry runs are unaffected.
-const deleteDryRunBug = "TurboBulk server bug: delete dry runs fail with TransactionManagementError (set_result after set_rollback inside atomic)"
+const deleteDryRunBug = "TurboBulk server bug TRB-48: delete dry runs fail with TransactionManagementError (set_result after set_rollback inside atomic)"
 
 func isDeleteDryRunBug(err error) bool {
 	return err != nil && strings.Contains(err.Error(), "TransactionManagementError")

@@ -292,17 +292,29 @@ type PostHookResult struct {
 	Raw json.RawMessage `json:"-"`
 }
 
-// UnmarshalJSON tolerates non-object hook results, keeping them in Raw.
+// UnmarshalJSON tolerates non-object hook results, keeping them in Raw, and
+// the two meanings the server gives "skipped": a boolean flag ("this hook did
+// not run") or a count of rows a hook chose not to touch (fix_denormalized
+// reports {"success": true, "skipped": 0, ...}). Only the flag sets Skipped;
+// a count stays reachable through Int("skipped").
 func (r *PostHookResult) UnmarshalJSON(data []byte) error {
 	r.Raw = append(r.Raw[:0], data...)
-	type alias PostHookResult
-	var decoded alias
+	var decoded struct {
+		Success bool            `json:"success"`
+		Skipped json.RawMessage `json:"skipped"`
+		Reason  string          `json:"reason"`
+		Message string          `json:"message"`
+		Error   string          `json:"error"`
+	}
 	if err := json.Unmarshal(data, &decoded); err != nil {
 		return nil //nolint:nilerr // tolerant by design; Raw preserves the payload
 	}
 	raw := r.Raw
-	*r = PostHookResult(decoded)
-	r.Raw = raw
+	*r = PostHookResult{Success: decoded.Success, Reason: decoded.Reason, Message: decoded.Message, Error: decoded.Error, Raw: raw}
+	var flag bool
+	if err := json.Unmarshal(decoded.Skipped, &flag); err == nil {
+		r.Skipped = flag
+	}
 	return nil
 }
 

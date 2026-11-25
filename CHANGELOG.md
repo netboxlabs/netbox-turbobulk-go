@@ -42,4 +42,9 @@ consolidating the NetBox Labs draft and the client contributed by CoreWeave.
 - Nested module `parquet/` with streaming Parquet writer/reader helpers.
 - End-to-end suite (`e2e/`, build tag `e2e`) exercised against a real NetBox
   with TurboBulk, netbox-branching and permission-constrained users.
-- Examples mirroring the Python client's.
+- Examples mirroring all of the Python client's (hello, device inventory,
+  export/transform, interface bulk, cable connections, GPU datacenter cabling
+  with a topology generator, post-hooks, branching, cached exports,
+  validation, event streams, Parquet round trip), plus `verify` and `run-all`.
+- Documentation set mirroring the Python client's: quick start, user guide,
+  client guide, server API reference, branching, troubleshooting, design notes.

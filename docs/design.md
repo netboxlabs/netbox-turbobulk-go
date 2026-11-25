@@ -108,11 +108,11 @@ Observed against TurboBulk during development; see `e2e/` for the pinned tests.
 Documented in the e2e suite with skips or logs so the suite stays green while
 pointing at the cause:
 
-- Delete dry runs fail with `TransactionManagementError`
+- **TRB-48** Delete dry runs fail with `TransactionManagementError`
   (`e2e/delete_e2e_test.go`).
-- Filtered exports are never served from cache because the delete-detection
+- **TRB-47** Filtered exports are never served from cache because the delete-detection
   row-count check compares the model's total row count with the filtered
   export's row count (`e2e/export_e2e_test.go`).
-- `validation_mode=full` validates nothing on inserts (the staging table has
+- **TRB-49** `validation_mode=full` validates nothing on inserts (the staging table has
   no primary keys yet), so invalid choice values are accepted; upserts by
   primary key are validated.

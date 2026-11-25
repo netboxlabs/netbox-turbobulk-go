@@ -274,3 +274,32 @@ func TestGetJobRequiresID(t *testing.T) {
 		t.Error("empty id accepted")
 	}
 }
+
+func TestPostHookResultDecodesSkippedFlagOrCount(t *testing.T) {
+	var data JobData
+	err := json.Unmarshal([]byte(`{"post_hooks":{
+		"fix_denormalized":{"message":"Fixed 0 denormalized rows","skipped":0,"success":true,"rows_updated":0},
+		"fix_counters":{"reason":"not applicable","skipped":true},
+		"rebuild_search_index":{"message":"Reindexed 5 dcim.site objects","success":true,"reindexed":5},
+		"odd":"disabled"}}`), &data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	denorm := data.PostHooks[HookFixDenormalized]
+	if !denorm.Success || denorm.Skipped || denorm.Message == "" {
+		t.Errorf("numeric skipped misread: %+v", denorm)
+	}
+	if n, ok := denorm.Int("skipped"); !ok || n != 0 {
+		t.Errorf("skipped count = %d %v", n, ok)
+	}
+	if counters := data.PostHooks[HookFixCounters]; !counters.Skipped || counters.Success || counters.Reason != "not applicable" {
+		t.Errorf("flag skipped misread: %+v", counters)
+	}
+	search := data.PostHooks[HookRebuildSearchIndex]
+	if n, _ := search.Int("reindexed"); n != 5 {
+		t.Errorf("reindexed = %d", n)
+	}
+	if odd := data.PostHooks["odd"]; string(odd.Raw) != `"disabled"` || odd.Success {
+		t.Errorf("non-object hook = %+v", odd)
+	}
+}

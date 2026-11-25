@@ -105,9 +105,10 @@ func main() {
 		Model:    "dcim.device",
 		DataPath: path,
 		// Upsert on the natural key so re-running the example updates rather
-		// than fails on duplicates.
-		Mode:           turbobulk.ModeUpsert,
-		ConflictFields: []string{"name", "site_id"},
+		// than fails on duplicates. Device names are unique per (site, tenant)
+		// with NULLS NOT DISTINCT, which only the named constraint expresses.
+		Mode:               turbobulk.ModeUpsert,
+		ConflictConstraint: "dcim_device_unique_name_site_tenant",
 		// The post-merge hooks replicate Device.save() side effects (rack
 		// location, airflow and platform defaults) in bulk SQL.
 		ApplySaveHooks: turbobulk.Bool(true),
