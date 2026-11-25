@@ -7,6 +7,7 @@ import (
 	"io"
 	"mime"
 	"net/http"
+	"net/url"
 	"os"
 	"path"
 	"path/filepath"
@@ -110,9 +111,12 @@ func (c *Client) downloadFile(ctx context.Context, rawURL, outputPath string, fo
 // followed here, and neither with credentials: a presigned storage URL must
 // never see the NetBox token.
 func (c *Client) fetchExport(ctx context.Context, target string, progress ProgressFunc) (*http.Response, error) {
-	credentialed := true
-
 	for hop := 0; ; hop++ {
+		// The token goes only to the NetBox host. The decision is taken per hop
+		// from the URL itself rather than from "did we follow a redirect":
+		// a job's download_url can name the presigned storage URL directly, and
+		// storage can redirect back to NetBox (for example to ?stream=true).
+		credentialed := c.ownHost(target)
 		if hop > maxDownloadHops {
 			return nil, errorf("downloading export: more than %d redirects, last was %s", maxDownloadHops, target)
 		}
@@ -148,8 +152,8 @@ func (c *Client) fetchExport(ctx context.Context, target string, progress Progre
 			if err != nil {
 				return nil, wrapErrorf(err, "parsing redirect location %q", location)
 			}
-			target, credentialed = resolved.String(), false
-			progress.emit(Progress{Event: EventRedirect, Message: "Following redirect to storage...", URL: target})
+			target = resolved.String()
+			progress.emit(Progress{Event: EventRedirect, Message: "Following redirect...", URL: target})
 			continue
 		}
 
@@ -178,8 +182,8 @@ func (c *Client) fetchExport(ctx context.Context, target string, progress Progre
 		if err != nil {
 			return nil, wrapErrorf(err, "parsing download_url %q", envelopeURL)
 		}
-		target, credentialed = resolved.String(), false
-		progress.emit(Progress{Event: EventRedirect, Message: "Following download_url to storage...", URL: target})
+		target = resolved.String()
+		progress.emit(Progress{Event: EventRedirect, Message: "Following download_url...", URL: target})
 	}
 }
 
@@ -289,4 +293,21 @@ func createExportFile(outputPath string, format Format) (file *os.File, final, w
 	}
 	name := file.Name()
 	return file, name, name, nil
+}
+
+// ownHost reports whether target is served by the configured NetBox host, i.e.
+// whether the API token belongs on the request. Relative targets are NetBox's.
+func (c *Client) ownHost(target string) bool {
+	u, err := url.Parse(target)
+	if err != nil {
+		return false
+	}
+	if u.Host == "" {
+		return true
+	}
+	base, err := url.Parse(c.baseURL)
+	if err != nil {
+		return false
+	}
+	return strings.EqualFold(u.Host, base.Host)
 }

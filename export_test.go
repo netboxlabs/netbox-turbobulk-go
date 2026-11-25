@@ -40,6 +40,9 @@ type exportServer struct {
 	redirect, envelope bool
 	storageAuth        atomic.Value
 	jobDownloadURL     string
+	// storage is a separate server standing in for object storage; the token
+	// must never reach it.
+	storage *httptest.Server
 }
 
 func (s *exportServer) handler() http.Handler {
@@ -81,17 +84,14 @@ func (s *exportServer) handler() http.Handler {
 			}
 			switch {
 			case s.redirect:
-				http.Redirect(w, r, "/storage/file", http.StatusFound)
+				http.Redirect(w, r, s.storage.URL+"/file", http.StatusFound)
 			case s.envelope:
 				w.Header().Set("Content-Type", "application/json")
-				w.Write([]byte(`{"download_url":"/storage/file"}`))
+				w.Write([]byte(`{"download_url":"` + s.storage.URL + `/file"}`))
 			default:
 				w.Header().Set("Content-Disposition", `attachment; filename="export_job-1.jsonl.gz"`)
 				w.Write(s.download)
 			}
-		case r.URL.Path == "/storage/file":
-			s.storageAuth.Store(r.Header.Get("Authorization"))
-			w.Write(s.download)
 		default:
 			http.NotFound(w, r)
 		}
@@ -99,7 +99,13 @@ func (s *exportServer) handler() http.Handler {
 }
 
 func newExportServer(t *testing.T) *exportServer {
-	return &exportServer{t: t, download: gzipped(`{"id":1,"name":"a"}` + "\n" + `{"id":2,"name":"b"}` + "\n")}
+	s := &exportServer{t: t, download: gzipped(`{"id":1,"name":"a"}` + "\n" + `{"id":2,"name":"b"}` + "\n")}
+	s.storage = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		s.storageAuth.Store(r.Header.Get("Authorization"))
+		w.Write(s.download)
+	}))
+	t.Cleanup(s.storage.Close)
+	return s
 }
 
 func readRows(t *testing.T, path string) []map[string]any {
@@ -521,5 +527,63 @@ func TestExportOlderServerShapes(t *testing.T) {
 	}
 	if result.CacheKey != "" || result.CacheVersion != "" || result.CacheStored == nil || *result.CacheStored || result.RowCount != 5 {
 		t.Errorf("not-stored job = %+v", result)
+	}
+}
+
+// The token is decided by host, not by hop: a job whose download_url names the
+// storage host directly gets no Authorization header on the very first request,
+// and a storage redirect back to NetBox is credentialed again.
+func TestDownloadCredentialFollowsHost(t *testing.T) {
+	srv := newExportServer(t)
+	var netbox *httptest.Server
+	storage := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "" {
+			w.WriteHeader(http.StatusBadRequest)
+			w.Write([]byte(`<Error><Code>InvalidArgument</Code><Message>Only one auth mechanism allowed</Message></Error>`))
+			return
+		}
+		switch r.URL.Path {
+		case "/direct":
+			w.Write(srv.download)
+		case "/bounce":
+			http.Redirect(w, r, netbox.URL+"/api/plugins/turbobulk/jobs/job-1/download/?stream=true", http.StatusFound)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(storage.Close)
+
+	var jobURL atomic.Value
+	jobURL.Store(storage.URL + "/direct")
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/plugins/turbobulk/jobs/job-1/" {
+			w.Write([]byte(`{"job_id":"job-1","status":"completed","download_url":"` + jobURL.Load().(string) + `","data":{"model":"dcim.site","rows_exported":2}}`))
+			return
+		}
+		srv.handler().ServeHTTP(w, r)
+	})
+	client, server := newTestClient(t, handler)
+	netbox = server
+
+	// download_url straight to storage: no token on the first request.
+	result, err := client.Export(context.Background(), ExportRequest{Model: "dcim.site", PollInterval: time.Millisecond})
+	if err != nil {
+		t.Fatalf("direct storage URL: %v", err)
+	}
+	t.Cleanup(func() { os.Remove(result.Path) })
+	if len(readRows(t, result.Path)) != 2 {
+		t.Error("direct download content")
+	}
+
+	// Storage bouncing back to NetBox: the NetBox leg carries the token again
+	// (the download endpoint 401s without it).
+	jobURL.Store(storage.URL + "/bounce")
+	result, err = client.Export(context.Background(), ExportRequest{Model: "dcim.site", PollInterval: time.Millisecond, ForceRefresh: true})
+	if err != nil {
+		t.Fatalf("bounce back to NetBox: %v", err)
+	}
+	t.Cleanup(func() { os.Remove(result.Path) })
+	if len(readRows(t, result.Path)) != 2 {
+		t.Error("bounced download content")
 	}
 }
