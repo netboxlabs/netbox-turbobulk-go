@@ -7,6 +7,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	pq "github.com/parquet-go/parquet-go"
 )
 
 type siteRow struct {
@@ -34,7 +36,7 @@ func sampleRows(n int) []siteRow {
 func TestWriteFileReadFileRoundTrip(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "sites.parquet")
 	rows := sampleRows(1500)
-	if err := WriteFile(path, rows, WithCompression(Zstd), WithRowGroupRows(400)); err != nil {
+	if err := WriteFile(path, rows, WithCompression(Zstd()), WithRowGroupRows(400)); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(path + ".part"); !errors.Is(err, os.ErrNotExist) {
@@ -105,5 +107,32 @@ func TestErrors(t *testing.T) {
 	}
 	if err := WriteFile(filepath.Join(t.TempDir(), "no", "dir.parquet"), sampleRows(1)); err == nil {
 		t.Error("missing directory accepted")
+	}
+}
+
+// WithRowGroupRows(3) on 10 rows written in one call gives ceil(10/3) = 4 row
+// groups, so a large WriteFile never holds the whole file in one group.
+func TestWriteFileHonoursRowGroupRows(t *testing.T) {
+	rows := sampleRows(10)
+	path := filepath.Join(t.TempDir(), "rows.parquet")
+	if err := WriteFile(path, rows, WithRowGroupRows(3)); err != nil {
+		t.Fatal(err)
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	st, _ := f.Stat()
+	pf, err := pq.OpenFile(f, st.Size())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := len(pf.RowGroups()); got != 4 {
+		t.Fatalf("WriteFile(10 rows, WithRowGroupRows(3)) wrote %d row group(s), want 4", got)
+	}
+	back, err := ReadFile[siteRow](path)
+	if err != nil || len(back) != 10 {
+		t.Fatalf("read back %d rows, err %v", len(back), err)
 	}
 }

@@ -90,20 +90,23 @@ func (w *JSONLWriter) Close() error {
 		return nil
 	}
 	w.closed = true
+	// Every stage runs even when an earlier one fails, so a flush error never
+	// leaks the file descriptor; the errors are reported together.
+	var errs []error
 	if err := w.buffer.Flush(); err != nil {
-		return wrapErrorf(err, "flushing JSONL output")
+		errs = append(errs, wrapErrorf(err, "flushing JSONL output"))
 	}
 	if w.gzip != nil {
 		if err := w.gzip.Close(); err != nil {
-			return wrapErrorf(err, "finishing gzip stream")
+			errs = append(errs, wrapErrorf(err, "finishing gzip stream"))
 		}
 	}
 	if w.file != nil {
 		if err := w.file.Close(); err != nil {
-			return wrapErrorf(err, "closing %s", w.file.Name())
+			errs = append(errs, wrapErrorf(err, "closing %s", w.file.Name()))
 		}
 	}
-	return nil
+	return errors.Join(errs...)
 }
 
 // WriteJSONL writes rows to a JSONL file in one call, gzipping when path ends

@@ -4,11 +4,9 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	"fmt"
 	"io"
 	"mime/multipart"
 	"net/http"
-	"net/textproto"
 	"os"
 	"path/filepath"
 	"strings"
@@ -75,11 +73,9 @@ func openUpload(path string, data io.Reader, filename string, size int64) (*uplo
 		if known <= 0 {
 			known = readerSize(data)
 		}
-		src := &uploadSource{filename: filename, size: known, reader: data}
-		if closer, ok := data.(io.Closer); ok {
-			src.closer = closer
-		}
-		return src, nil
+		// The caller opened Data, so the caller closes it: only files this
+		// package opens itself (DataPath) are closed here.
+		return &uploadSource{filename: filename, size: known, reader: data}, nil
 
 	default:
 		return nil, errorf("DataPath or Data is required")
@@ -121,11 +117,7 @@ func buildMultipart(fields []formField, src *uploadSource) (body io.Reader, cont
 		}
 	}
 
-	header := textproto.MIMEHeader{}
-	header.Set("Content-Disposition",
-		fmt.Sprintf(`form-data; name="file"; filename="%s"`, escapeQuotes(src.filename)))
-	header.Set("Content-Type", "application/octet-stream")
-	if _, err := writer.CreatePart(header); err != nil {
+	if _, err := writer.CreateFormFile("file", src.filename); err != nil {
 		return nil, "", 0, wrapErrorf(err, "encoding file part")
 	}
 
@@ -181,8 +173,4 @@ func (c *Client) submitFileJob(ctx context.Context, path string, fields []formFi
 		return nil, err
 	}
 	return &job, nil
-}
-
-func escapeQuotes(s string) string {
-	return strings.NewReplacer("\\", "\\\\", `"`, "\\\"").Replace(s)
 }

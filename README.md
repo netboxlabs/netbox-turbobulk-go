@@ -167,7 +167,7 @@ older servers return) **without** forwarding the NetBox token.
 
 ```go
 turbobulk.New(
-    turbobulk.WithRetry(turbobulk.RetryPolicy{MaxAttempts: 8, Backoff: 2 * time.Second}),
+    turbobulk.WithRetryOptions(func(p *turbobulk.RetryPolicy) { p.MaxAttempts = 8; p.Backoff = 2 * time.Second }),
     turbobulk.WithRequestTimeout(2 * time.Minute),   // JSON calls and polls
     turbobulk.WithUploadTimeout(time.Hour),          // multipart loads (never retried)
     turbobulk.WithDownloadTimeout(time.Hour),
@@ -178,7 +178,7 @@ turbobulk.New(
 ```
 
 Retries apply only to idempotent calls (GET, export submission, polls) on 429/502/503/504
-and transport errors, honour `Retry-After`, and never fire after the request's own
+and transport errors, honour `Retry-After` (capped at `MaxBackoff`), add jitter, and never fire after the request's own
 timeout expires. Uploads are sent exactly once.
 
 ## Documentation

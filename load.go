@@ -3,8 +3,8 @@ package turbobulk
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"io"
+	"strconv"
 	"time"
 )
 
@@ -67,6 +67,7 @@ type LoadRequest struct {
 	// DataPath is the path to the data file.
 	DataPath string
 	// Data streams the payload instead of reading from disk. Requires Filename.
+	// The reader is consumed but never closed; the caller owns it.
 	Data io.Reader
 	// Filename names the upload. Defaults to the base name of DataPath.
 	Filename string
@@ -125,6 +126,7 @@ type DeleteRequest struct {
 	// DataPath is the path to a file holding the keys to delete.
 	DataPath string
 	// Data streams the keys instead of reading from disk. Requires Filename.
+	// The reader is consumed but never closed; the caller owns it.
 	Data io.Reader
 	// Filename names the upload. Defaults to the base name of DataPath.
 	Filename string
@@ -176,7 +178,7 @@ func (c *Client) Load(ctx context.Context, req LoadRequest) (*Job, error) {
 	if req.ValidationMode != "" && req.ValidationMode != ValidationNone && req.ValidationMode != ValidationAuto && req.ValidationMode != ValidationFull {
 		return nil, errorf("invalid validation mode %q: use ValidationNone, ValidationAuto or ValidationFull", req.ValidationMode)
 	}
-	if err := validateWait(req.NoWait, req.PollInterval, req.Timeout); err != nil {
+	if err := validateWait(req.NoWait, req.PollInterval); err != nil {
 		return nil, err
 	}
 
@@ -204,7 +206,7 @@ func (c *Client) Load(ctx context.Context, req LoadRequest) (*Job, error) {
 		fields = append(fields, formField{"format", string(req.Format)})
 	}
 	if req.CreateChangelogs != nil {
-		fields = append(fields, formField{"create_changelogs", boolString(*req.CreateChangelogs)})
+		fields = append(fields, formField{"create_changelogs", strconv.FormatBool(*req.CreateChangelogs)})
 	}
 	for _, field := range req.ConflictFields {
 		fields = append(fields, formField{"conflict_fields", field})
@@ -220,10 +222,10 @@ func (c *Client) Load(ctx context.Context, req LoadRequest) (*Job, error) {
 		fields = append(fields, formField{"post_hooks", string(encoded)})
 	}
 	if req.DispatchEvents != nil {
-		fields = append(fields, formField{"dispatch_events", boolString(*req.DispatchEvents)})
+		fields = append(fields, formField{"dispatch_events", strconv.FormatBool(*req.DispatchEvents)})
 	}
 	if req.ApplySaveHooks != nil {
-		fields = append(fields, formField{"apply_save_hooks", boolString(*req.ApplySaveHooks)})
+		fields = append(fields, formField{"apply_save_hooks", strconv.FormatBool(*req.ApplySaveHooks)})
 	}
 	if req.Branch != "" {
 		fields = append(fields, formField{"branch", req.Branch})
@@ -284,7 +286,7 @@ func (c *Client) Delete(ctx context.Context, req DeleteRequest) (*Job, error) {
 	if req.Model == "" {
 		return nil, errorf("model is required")
 	}
-	if err := validateWait(req.NoWait, req.PollInterval, req.Timeout); err != nil {
+	if err := validateWait(req.NoWait, req.PollInterval); err != nil {
 		return nil, err
 	}
 
@@ -299,10 +301,10 @@ func (c *Client) Delete(ctx context.Context, req DeleteRequest) (*Job, error) {
 		fields = append(fields, formField{"format", string(req.Format)})
 	}
 	if req.CascadeNullableFKs != nil {
-		fields = append(fields, formField{"cascade_nullable_fks", boolString(*req.CascadeNullableFKs)})
+		fields = append(fields, formField{"cascade_nullable_fks", strconv.FormatBool(*req.CascadeNullableFKs)})
 	}
 	if req.CreateChangelogs != nil {
-		fields = append(fields, formField{"create_changelogs", boolString(*req.CreateChangelogs)})
+		fields = append(fields, formField{"create_changelogs", strconv.FormatBool(*req.CreateChangelogs)})
 	}
 	for _, field := range req.KeyFields {
 		fields = append(fields, formField{"key_fields", field})
@@ -315,7 +317,7 @@ func (c *Client) Delete(ctx context.Context, req DeleteRequest) (*Job, error) {
 		fields = append(fields, formField{"post_hooks", string(encoded)})
 	}
 	if req.DispatchEvents != nil {
-		fields = append(fields, formField{"dispatch_events", boolString(*req.DispatchEvents)})
+		fields = append(fields, formField{"dispatch_events", strconv.FormatBool(*req.DispatchEvents)})
 	}
 	if req.Branch != "" {
 		fields = append(fields, formField{"branch", req.Branch})
@@ -361,17 +363,12 @@ func (c *Client) awaitJob(ctx context.Context, job *Job, noWait bool, opts WaitO
 
 // validateWait rejects polling settings the wait loop cannot use before any
 // request is sent, so a bad setting never leaves a submitted job unpolled.
-func validateWait(noWait bool, interval, timeout time.Duration) error {
+func validateWait(noWait bool, interval time.Duration) error {
 	if noWait {
 		return nil
 	}
 	if interval < 0 {
 		return errorf("PollInterval must not be negative, got %s", interval)
 	}
-	_ = timeout // zero means default, negative means unbounded: both valid
 	return nil
-}
-
-func boolString(b bool) string {
-	return fmt.Sprintf("%t", b)
 }

@@ -1,7 +1,9 @@
 package turbobulk
 
 import (
+	"math/rand/v2"
 	"net/http"
+	"slices"
 	"strconv"
 	"time"
 )
@@ -88,12 +90,30 @@ func (p RetryPolicy) attempts() int {
 
 // retriesStatus reports whether a response code should be retried.
 func (p RetryPolicy) retriesStatus(status int) bool {
-	for _, candidate := range p.Statuses {
-		if candidate == status {
-			return true
-		}
+	return slices.Contains(p.Statuses, status)
+}
+
+// maxBackoff is the effective cap on a single wait.
+func (p RetryPolicy) maxBackoff() time.Duration {
+	if p.MaxBackoff <= 0 {
+		return DefaultMaxRetryBackoff
 	}
-	return false
+	return p.MaxBackoff
+}
+
+// singleAttempt is the policy for requests that must never be resent, such
+// as uploads and REST writes: a retried write that the server had already
+// applied would duplicate it.
+var singleAttempt = RetryPolicy{MaxAttempts: 1}
+
+// jitter spreads a delay over [0.75d, 1.25d] so clients that failed together
+// do not retry together.
+func jitter(d time.Duration) time.Duration {
+	if d <= 0 {
+		return d
+	}
+	spread := d / 2
+	return d - spread/2 + time.Duration(rand.Int64N(int64(spread)+1)) //nolint:gosec // backoff jitter is not security-sensitive
 }
 
 // delayBefore returns how long to wait before the given 1-indexed attempt.

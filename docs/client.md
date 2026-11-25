@@ -62,7 +62,7 @@ client, err := turbobulk.New(
 	turbobulk.WithRequestTimeout(2*time.Minute),
 	turbobulk.WithUploadTimeout(time.Hour),
 	turbobulk.WithDownloadTimeout(time.Hour),
-	turbobulk.WithRetry(turbobulk.RetryPolicy{MaxAttempts: 8, Backoff: 2 * time.Second}),
+	turbobulk.WithRetryOptions(func(p *turbobulk.RetryPolicy) { p.MaxAttempts = 8; p.Backoff = 2 * time.Second }),
 	turbobulk.WithPollBackoff(turbobulk.PollBackoff{Initial: 500 * time.Millisecond, Max: 10 * time.Second}),
 	turbobulk.WithPollFailureGrace(time.Minute),
 	turbobulk.WithProgress(turbobulk.LogProgress(os.Stderr)),
@@ -80,7 +80,8 @@ client, err := turbobulk.New(
 | `WithRequestTimeout(d)` | 120s | Per-attempt bound on JSON calls and status polls |
 | `WithUploadTimeout(d)` | 30m | Bound on one load/delete submission (the upload itself) |
 | `WithDownloadTimeout(d)` | 30m | Bound on one export download |
-| `WithRetry(policy)` | 6 attempts, 1s→30s exponential, 429/502/503/504 + transport errors, honours `Retry-After` | Retry policy for idempotent calls |
+| `WithRetry(policy)` | 6 attempts, 1s→30s exponential with jitter, 429/502/503/504 + transport errors, honours `Retry-After` up to `MaxBackoff` | Replace the retry policy for idempotent calls; the struct is taken literally, so start from `DefaultRetryPolicy()` |
+| `WithRetryOptions(func(*RetryPolicy))` | the default policy | Adjust one or two fields of the default policy |
 | `WithoutRetry()` | — | Exactly one attempt per request |
 | `WithPollBackoff(b)` | ¼ interval → 4× interval, ×1.5 | Delay growth between job status polls |
 | `WithPollFailureGrace(d)` | 30s | How long transient poll failures (5xx, 429, network) are tolerated before `WaitForJob` gives up |
@@ -196,6 +197,7 @@ go func() {
 	pw.Close()
 }()
 job, err := client.Load(ctx, turbobulk.LoadRequest{Model: "dcim.interface", Data: pr, Filename: "interfaces.jsonl"})
+// Data is consumed but never closed: the caller owns the reader.
 ```
 
 Uploads stream; nothing is buffered in memory regardless of file size.
@@ -482,7 +484,7 @@ type site struct {
 	CF     string   `parquet:"custom_field_data"`   // JSON encoded as a string
 }
 
-err := parquet.WriteFile("sites.parquet", rows, parquet.WithCompression(parquet.Zstd))
+err := parquet.WriteFile("sites.parquet", rows, parquet.WithCompression(parquet.Zstd()))
 rows, err := parquet.ReadFile[site]("export.parquet")
 
 w, err := parquet.Create[site]("big.parquet", parquet.WithRowGroupRows(100_000))

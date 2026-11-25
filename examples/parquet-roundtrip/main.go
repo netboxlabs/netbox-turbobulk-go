@@ -49,7 +49,7 @@ func main() {
 
 	exampleutil.Section("Write Parquet")
 	in := filepath.Join(os.TempDir(), "sites.parquet")
-	w, err := parquet.Create[siteIn](in, parquet.WithCompression(parquet.Zstd))
+	w, err := parquet.Create[siteIn](in, parquet.WithCompression(parquet.Zstd()))
 	if err != nil {
 		exampleutil.Exit(err)
 	}

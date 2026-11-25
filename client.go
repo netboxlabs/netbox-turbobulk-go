@@ -159,8 +159,29 @@ func WithProgress(fn ProgressFunc) Option {
 //	policy := turbobulk.DefaultRetryPolicy()
 //	policy.MaxAttempts = 3
 //	client, err := turbobulk.New(turbobulk.WithRetry(policy))
+//
+// The policy replaces the default as written; fields left zero mean what
+// their documentation says (for example MaxAttempts 0 means one attempt and
+// an empty Statuses means no status is retried). To tweak one field of the
+// default policy, use [WithRetryOptions] or start from [DefaultRetryPolicy].
 func WithRetry(policy RetryPolicy) Option {
 	return func(c *Client) error {
+		c.retry = policy
+		return nil
+	}
+}
+
+// WithRetryOptions adjusts the default retry policy instead of replacing it:
+// the default is passed to fn, and fn's changes are kept.
+//
+//	turbobulk.WithRetryOptions(func(p *turbobulk.RetryPolicy) { p.MaxAttempts = 8 })
+func WithRetryOptions(fn func(*RetryPolicy)) Option {
+	return func(c *Client) error {
+		if fn == nil {
+			return errorf("WithRetryOptions: fn is required")
+		}
+		policy := DefaultRetryPolicy()
+		fn(&policy)
 		c.retry = policy
 		return nil
 	}
@@ -253,7 +274,18 @@ func WithLogger(logger *slog.Logger) Option {
 // New creates a client. The base URL and token fall back to the NETBOX_URL and
 // NETBOX_TOKEN environment variables; both are required.
 func New(opts ...Option) (*Client, error) {
-	c := &Client{userAgent: productToken}
+	// Defaults are seeded first so every option replaces exactly the setting
+	// it names: WithRetry(policy) installs that policy as written, and a
+	// zero field in it means what the field's documentation says.
+	c := &Client{
+		userAgent:        productToken,
+		retry:            DefaultRetryPolicy(),
+		requestTimeout:   DefaultRequestTimeout,
+		uploadTimeout:    DefaultUploadTimeout,
+		downloadTimeout:  DefaultDownloadTimeout,
+		pollFailureGrace: DefaultPollFailureGrace,
+		logger:           slog.New(discardHandler{}),
+	}
 
 	for _, opt := range opts {
 		if opt == nil {
@@ -289,21 +321,6 @@ func New(opts ...Option) (*Client, error) {
 		c.authHeader = "Token " + c.token
 	}
 
-	if c.retry.MaxAttempts == 0 && c.retry.Statuses == nil {
-		c.retry = DefaultRetryPolicy()
-	}
-	if c.requestTimeout == 0 {
-		c.requestTimeout = DefaultRequestTimeout
-	}
-	if c.uploadTimeout == 0 {
-		c.uploadTimeout = DefaultUploadTimeout
-	}
-	if c.downloadTimeout == 0 {
-		c.downloadTimeout = DefaultDownloadTimeout
-	}
-	if c.pollFailureGrace == 0 {
-		c.pollFailureGrace = DefaultPollFailureGrace
-	}
 	if c.logger == nil {
 		c.logger = slog.New(discardHandler{})
 	}
@@ -371,7 +388,6 @@ type discardHandler struct{}
 // Enabled reports false so nothing is ever logged.
 func (discardHandler) Enabled(context.Context, slog.Level) bool { return false }
 
-// Handle discards the record.
 // Handle discards the record.
 func (discardHandler) Handle(context.Context, slog.Record) error { return nil }
 

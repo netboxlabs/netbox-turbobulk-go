@@ -40,11 +40,11 @@ type downloadEnvelope struct {
 // Cloud-backed instances answer the download endpoint with a redirect (or a
 // JSON envelope) pointing at a presigned storage URL; that is followed without
 // the NetBox token.
-func (c *Client) Download(ctx context.Context, url, outputPath string) (string, error) {
-	if url == "" {
+func (c *Client) Download(ctx context.Context, downloadURL, outputPath string) (string, error) {
+	if downloadURL == "" {
 		return "", errorf("download URL is required")
 	}
-	return c.downloadFile(ctx, url, outputPath, "", c.progress)
+	return c.downloadFile(ctx, downloadURL, outputPath, "", c.progress)
 }
 
 // DownloadJob downloads the export file of a completed export job. It is the
@@ -62,7 +62,9 @@ func (c *Client) DownloadJob(ctx context.Context, job *Job, outputPath string) (
 // downloadFile fetches an export file, streaming it to disk. format selects the
 // temporary file's suffix when outputPath is empty; "" infers it.
 func (c *Client) downloadFile(ctx context.Context, rawURL, outputPath string, format Format, progress ProgressFunc) (string, error) {
-	target := c.resolve(rawURL)
+	// Downloads may legitimately point at a storage host, so only relative URLs
+	// are joined to the base; fetchExport decides per hop whether the token goes.
+	target := c.absolute(rawURL)
 	progress.emit(Progress{Event: EventDownloading, Message: "Downloading export file...", URL: target})
 
 	resp, err := c.fetchExport(ctx, target, progress)
@@ -121,7 +123,7 @@ func (c *Client) fetchExport(ctx context.Context, target string, progress Progre
 			return nil, errorf("downloading export: more than %d redirects, last was %s", maxDownloadHops, target)
 		}
 
-		resp, attempts, err := c.sendWithRetry(ctx, c.downloadTimeout, c.downloadClient,
+		resp, attempts, err := c.sendWithRetry(ctx, c.downloadTimeout, c.downloadClient, c.retry,
 			func(attemptCtx context.Context) (*http.Request, error) {
 				if !credentialed {
 					req, err := http.NewRequestWithContext(attemptCtx, http.MethodGet, target, http.NoBody)
@@ -302,12 +304,41 @@ func (c *Client) ownHost(target string) bool {
 	if err != nil {
 		return false
 	}
-	if u.Host == "" {
+	if u.Host == "" && u.Scheme == "" {
 		return true
 	}
 	base, err := url.Parse(c.baseURL)
 	if err != nil {
 		return false
 	}
-	return strings.EqualFold(u.Host, base.Host)
+	// Scheme matters as much as host: an https base must not have its token
+	// replayed to the same host over plain http.
+	return strings.EqualFold(u.Scheme, base.Scheme) && strings.EqualFold(hostPort(u), hostPort(base))
+}
+
+// hostPort returns host:port with the scheme's default port made explicit, so
+// "https://nb" and "https://nb:443" compare equal.
+func hostPort(u *url.URL) string {
+	host, port := u.Hostname(), u.Port()
+	if port == "" {
+		switch strings.ToLower(u.Scheme) {
+		case "https":
+			port = "443"
+		case "http":
+			port = "80"
+		}
+	}
+	return host + ":" + port
+}
+
+// absolute joins a relative target to the NetBox base URL and leaves absolute
+// URLs untouched.
+func (c *Client) absolute(target string) string {
+	if strings.HasPrefix(target, "http://") || strings.HasPrefix(target, "https://") {
+		return target
+	}
+	if !strings.HasPrefix(target, "/") {
+		target = "/" + target
+	}
+	return c.baseURL + target
 }

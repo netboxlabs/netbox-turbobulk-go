@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 )
@@ -16,7 +17,11 @@ import (
 // a path relative to the NetBox base URL ("/api/dcim/sites/"). It is the escape
 // hatch for endpoints this client does not wrap; pair it with [Client.Do].
 func (c *Client) NewRequest(ctx context.Context, method, target string, body io.Reader) (*http.Request, error) {
-	req, err := http.NewRequestWithContext(ctx, method, c.resolve(target), body)
+	resolved, err := c.resolve(target)
+	if err != nil {
+		return nil, err
+	}
+	req, err := http.NewRequestWithContext(ctx, method, resolved, body)
 	if err != nil {
 		return nil, wrapErrorf(err, "building %s request for %s", method, target)
 	}
@@ -49,14 +54,20 @@ func (c *Client) CheckResponse(resp *http.Response) error {
 }
 
 // resolve turns a relative path into an absolute URL on the NetBox host.
-func (c *Client) resolve(target string) string {
+func (c *Client) resolve(target string) (string, error) {
 	if strings.HasPrefix(target, "http://") || strings.HasPrefix(target, "https://") {
-		return target
+		// An absolute URL is accepted only for the configured NetBox origin:
+		// every request built here carries the API token, which must not be
+		// sent to any other host (or to the same host over plain HTTP).
+		if !c.ownHost(target) {
+			return "", errorf("refusing to send the API token to %s: not the configured NetBox origin %s", target, c.baseURL)
+		}
+		return target, nil
 	}
 	if !strings.HasPrefix(target, "/") {
 		target = "/" + target
 	}
-	return c.baseURL + target
+	return c.baseURL + target, nil
 }
 
 // cancelBody ties a per-attempt timeout to the lifetime of a response body, so
@@ -100,13 +111,14 @@ func (c *Client) sendWithRetry(
 	ctx context.Context,
 	timeout time.Duration,
 	client *http.Client,
+	policy RetryPolicy,
 	build func(context.Context) (*http.Request, error),
 ) (*http.Response, int, error) {
 	if client == nil {
 		client = c.httpClient
 	}
 
-	attempts := c.retry.attempts()
+	attempts := policy.attempts()
 	var (
 		method  string
 		target  string
@@ -115,9 +127,11 @@ func (c *Client) sendWithRetry(
 
 	for attempt := 1; attempt <= attempts; attempt++ {
 		if attempt > 1 {
-			delay := c.retry.delayBefore(attempt)
-			if hinted, ok := lastRetryAfter(lastErr); ok && c.retry.RespectRetryAfter {
-				delay = hinted
+			delay := jitter(policy.delayBefore(attempt))
+			if hinted, ok := lastRetryAfter(lastErr); ok && policy.RespectRetryAfter {
+				// A server hint wins over the schedule but never over the cap:
+				// "Retry-After: 86400" must not park the caller for a day.
+				delay = min(hinted, policy.maxBackoff())
 			}
 			c.logger.Debug("retrying turbobulk request",
 				"method", method, "url", target, "attempt", attempt, "of", attempts,
@@ -159,14 +173,14 @@ func (c *Client) sendWithRetry(
 					Attempts: attempt,
 				}
 			}
-			if !c.retry.RetryTransportErrors || attempt == attempts {
+			if !policy.RetryTransportErrors || attempt == attempts {
 				return nil, attempt, &ConnectionError{Method: method, URL: target, Err: err, Attempts: attempt}
 			}
 			lastErr = err
 			continue
 		}
 
-		if attempt < attempts && c.retry.retriesStatus(resp.StatusCode) {
+		if attempt < attempts && policy.retriesStatus(resp.StatusCode) {
 			hinted, known := retryAfter(resp, time.Now())
 			lastErr = &retryableStatus{status: resp.StatusCode, body: drain(resp), after: hinted, afterKnown: known}
 			cancel()
@@ -224,7 +238,13 @@ func sleepContext(ctx context.Context, d time.Duration) error {
 // body. Statuses >= 400 are converted to errors. body is a byte slice rather
 // than a reader so that a retry can replay it.
 func (c *Client) doRequest(ctx context.Context, method, target, contentType string, body []byte) (int, []byte, error) {
-	resp, attempts, err := c.sendWithRetry(ctx, c.requestTimeout, c.httpClient, func(attemptCtx context.Context) (*http.Request, error) {
+	return c.doRequestWith(ctx, c.retry, method, target, contentType, body)
+}
+
+// doRequestWith is doRequest under an explicit retry policy. Writes that are
+// not idempotent pass a single-attempt policy.
+func (c *Client) doRequestWith(ctx context.Context, policy RetryPolicy, method, target, contentType string, body []byte) (int, []byte, error) {
+	resp, attempts, err := c.sendWithRetry(ctx, c.requestTimeout, c.httpClient, policy, func(attemptCtx context.Context) (*http.Request, error) {
 		var reader io.Reader = http.NoBody
 		if body != nil {
 			reader = bytes.NewReader(body)
@@ -380,7 +400,7 @@ func parseErrorBody(raw []byte) (fields map[string]json.RawMessage, message, err
 		}
 	}
 	if len(parts) > 0 {
-		sortStrings(parts)
+		slices.Sort(parts)
 		return fields, strings.Join(parts, "; "), errorType
 	}
 	return fields, truncate(string(trimmed), 512), errorType
@@ -402,14 +422,6 @@ func rawToText(raw json.RawMessage) string {
 		return strings.Join(parts, "; ")
 	}
 	return ""
-}
-
-func sortStrings(s []string) {
-	for i := 1; i < len(s); i++ {
-		for j := i; j > 0 && s[j] < s[j-1]; j-- {
-			s[j], s[j-1] = s[j-1], s[j]
-		}
-	}
 }
 
 // truncate shortens s to at most n bytes on a rune boundary.

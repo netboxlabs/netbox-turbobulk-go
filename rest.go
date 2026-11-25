@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
+	"strings"
 )
 
 // restPageSize is the page size used when walking paginated NetBox endpoints.
@@ -127,11 +128,8 @@ func withQuery(endpoint string, params url.Values) string {
 		return endpoint
 	}
 	sep := "?"
-	for i := 0; i < len(endpoint); i++ {
-		if endpoint[i] == '?' {
-			sep = "&"
-			break
-		}
+	if strings.Contains(endpoint, "?") {
+		sep = "&"
 	}
 	return endpoint + sep + params.Encode()
 }
@@ -141,7 +139,8 @@ func withQuery(endpoint string, params url.Values) string {
 // reference objects a bulk load depends on, such as a manufacturer or a tag,
 // using the client's authentication, timeouts and error classification.
 // Non-2xx responses are returned as [*APIError] (or the authentication and
-// permission error types).
+// permission error types). Writes are sent exactly once; the retry policy
+// does not apply to them.
 func (c *Client) RESTPost(ctx context.Context, endpoint string, body, out any) error {
 	return c.restWrite(ctx, http.MethodPost, endpoint, body, out)
 }
@@ -166,7 +165,7 @@ func (c *Client) restWrite(ctx context.Context, method, endpoint string, body, o
 		}
 		contentType = "application/json"
 	}
-	status, raw, err := c.doRequest(ctx, method, endpoint, contentType, payload)
+	status, raw, err := c.doRequestWith(ctx, singleAttempt, method, endpoint, contentType, payload)
 	if err != nil {
 		return err
 	}

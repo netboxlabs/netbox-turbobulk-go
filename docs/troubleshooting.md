@@ -211,7 +211,7 @@ idempotent is retried on `429`/`502`/`503`/`504` and transport errors.
 | Import slower than expected | Changelogs, events, search reindex | `CreateChangelogs: turbobulk.Bool(false)`, `DispatchEvents: turbobulk.Bool(false)`, disable `rebuild_search_index` if you reindex afterwards |
 | Very large files | Processing overhead per job | 100K–500K rows per file |
 | Timeouts | Job longer than `Timeout` | Raise it or split the data |
-| Slow Parquet writes | Default row groups | `parquet.WithRowGroupRows`, `parquet.WithCompression(parquet.Snappy)` |
+| Slow Parquet writes | Default row groups | `parquet.WithRowGroupRows`, `parquet.WithCompression(parquet.Snappy())` |
 
 ### Export cache issues
 

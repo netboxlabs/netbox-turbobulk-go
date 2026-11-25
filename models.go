@@ -1,6 +1,7 @@
 package turbobulk
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -263,7 +264,7 @@ func (t Template) Map() map[string]any {
 
 // MarshalJSON encodes the template as a JSON object preserving schema order.
 func (t Template) MarshalJSON() ([]byte, error) {
-	var buf strings.Builder
+	var buf bytes.Buffer
 	buf.WriteByte('{')
 	for i, f := range t.fields {
 		if i > 0 {
@@ -282,7 +283,7 @@ func (t Template) MarshalJSON() ([]byte, error) {
 		buf.Write(value)
 	}
 	buf.WriteByte('}')
-	return []byte(buf.String()), nil
+	return buf.Bytes(), nil
 }
 
 // Template generates a template describing the columns needed to create rows

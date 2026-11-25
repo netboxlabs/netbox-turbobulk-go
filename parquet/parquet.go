@@ -37,12 +37,12 @@ import (
 	"github.com/parquet-go/parquet-go/compress/zstd"
 )
 
-// Compression codecs for [WithCompression]. Snappy is the default and is what
-// TurboBulk's own exports use; Zstd trades CPU for smaller files.
-var (
-	Snappy compress.Codec = &snappy.Codec{}
-	Zstd   compress.Codec = &zstd.Codec{}
-)
+// Snappy is the default compression codec and the one TurboBulk's own exports
+// use. Pass it (or [Zstd]) to [WithCompression].
+func Snappy() compress.Codec { return &snappy.Codec{} }
+
+// Zstd trades CPU for smaller files than [Snappy].
+func Zstd() compress.Codec { return &zstd.Codec{} }
 
 // Option configures a [Writer].
 type Option func(*writerConfig)
@@ -57,10 +57,11 @@ func WithCompression(codec compress.Codec) Option {
 	return func(c *writerConfig) { c.codec = codec }
 }
 
-// WithRowGroupRows sets how many rows are buffered before a row group is
-// flushed to the output. Smaller groups bound memory for very wide rows;
-// larger groups compress better. The default (50,000) suits typical NetBox
-// models.
+// WithRowGroupRows sets the maximum rows per row group. A row group is
+// flushed to the output as soon as it reaches this size, including in the
+// middle of a large [Writer.Write] or [WriteFile] call, so it bounds the memory
+// a write holds. Smaller groups bound memory for very wide rows; larger groups
+// compress better. The default (50,000) suits typical NetBox models.
 func WithRowGroupRows(n int) Option {
 	return func(c *writerConfig) { c.rowGroupRows = n }
 }
@@ -70,13 +71,11 @@ func WithRowGroupRows(n int) Option {
 // schema is supplied through parquet-go directly). Create one with [Create] or
 // [NewWriter], call [Writer.Write] as often as needed, then [Writer.Close].
 type Writer[T any] struct {
-	w        *pq.GenericWriter[T]
-	file     *os.File
-	path     string
-	buffered int
-	rows     int64
-	limit    int
-	closed   bool
+	w      *pq.GenericWriter[T]
+	file   *os.File
+	path   string
+	rows   int64
+	closed bool
 }
 
 // Create creates (or truncates) path and returns a Writer for it. Close must be
@@ -95,16 +94,18 @@ func Create[T any](path string, opts ...Option) (*Writer[T], error) {
 // NewWriter returns a Writer that streams a Parquet file to out. The caller
 // owns out and must close it after [Writer.Close] returns.
 func NewWriter[T any](out io.Writer, opts ...Option) *Writer[T] {
-	cfg := writerConfig{codec: Snappy, rowGroupRows: 50_000}
+	cfg := writerConfig{codec: Snappy(), rowGroupRows: 50_000}
 	for _, opt := range opts {
 		opt(&cfg)
 	}
 	if cfg.rowGroupRows <= 0 {
 		cfg.rowGroupRows = 50_000
 	}
+	if cfg.codec == nil {
+		cfg.codec = Snappy()
+	}
 	return &Writer[T]{
-		w:     pq.NewGenericWriter[T](out, pq.Compression(cfg.codec)),
-		limit: cfg.rowGroupRows,
+		w: pq.NewGenericWriter[T](out, pq.Compression(cfg.codec), pq.MaxRowsPerRowGroup(int64(cfg.rowGroupRows))),
 	}
 }
 
@@ -118,15 +119,8 @@ func (w *Writer[T]) Write(rows ...T) error {
 	}
 	n, err := w.w.Write(rows)
 	w.rows += int64(n)
-	w.buffered += n
 	if err != nil {
 		return fmt.Errorf("parquet: write rows: %w", err)
-	}
-	if w.buffered >= w.limit {
-		w.buffered = 0
-		if err := w.w.Flush(); err != nil {
-			return fmt.Errorf("parquet: flush row group: %w", err)
-		}
 	}
 	return nil
 }

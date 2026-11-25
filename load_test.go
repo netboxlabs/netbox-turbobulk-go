@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -70,7 +71,7 @@ func submissionServer(t *testing.T, jobData string) (http.Handler, *capturedUplo
 			}
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusAccepted)
-			w.Write([]byte(`{"job_id":"job-1","status":"pending","status_url":"http://x/api/plugins/turbobulk/jobs/job-1/","message":"submitted","dry_run":` + boolString(captured.fields["dry_run"] != nil) + `}`))
+			w.Write([]byte(`{"job_id":"job-1","status":"pending","status_url":"http://x/api/plugins/turbobulk/jobs/job-1/","message":"submitted","dry_run":` + strconv.FormatBool(captured.fields["dry_run"] != nil) + `}`))
 		case r.Method == http.MethodGet && r.URL.Path == "/api/plugins/turbobulk/jobs/job-1/":
 			polls.Add(1)
 			w.Header().Set("Content-Type", "application/json")

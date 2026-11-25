@@ -1,6 +1,7 @@
 package turbobulk
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -86,7 +87,7 @@ func (e *Error) Error() string {
 	if e.Msg == "" && e.Err != nil {
 		return e.Err.Error()
 	}
-	if e.Err != nil && !strings.Contains(e.Msg, e.Err.Error()) {
+	if e.Err != nil {
 		return e.Msg + ": " + e.Err.Error()
 	}
 	return e.Msg
@@ -95,12 +96,10 @@ func (e *Error) Error() string {
 // Unwrap returns the wrapped error, if any.
 func (e *Error) Unwrap() error { return e.Err }
 
-// Is reports whether target is a sentinel this error matches.
+// Is reports whether target is a sentinel this error matches. Sentinels held
+// in Err (such as ErrTimeout) are found through Unwrap.
 func (e *Error) Is(target error) bool {
-	if target == ErrTurboBulk {
-		return true
-	}
-	return target == ErrTimeout && errors.Is(e.Err, ErrTimeout)
+	return target == ErrTurboBulk
 }
 
 func errorf(format string, args ...any) *Error {
@@ -126,7 +125,7 @@ func (e *AuthenticationError) Error() string {
 		msg += ": " + e.Detail
 	}
 	if e.Hint != "" {
-		msg += "\n\n" + e.Hint
+		msg += " (" + e.Hint + ")"
 	}
 	return msg
 }
@@ -314,7 +313,7 @@ type Issue struct {
 	Table           string `json:"table"`
 	Column          string `json:"column"`
 	Field           string `json:"field"`
-	Value           string `json:"value"`
+	Value           string `json:"-"` // decoded from a string or a number
 	ReferencedTable string `json:"referenced_table"`
 	Suggestion      string `json:"suggestion"`
 	// Rule and Severity are set for pre-validation violations.
@@ -347,15 +346,18 @@ func (i *Issue) UnmarshalJSON(data []byte) error {
 	var decoded struct {
 		alias
 		Row              json.RawMessage `json:"row"`
+		Value            json.RawMessage `json:"value"`
 		ValidationResult *struct {
 			Violations []Issue `json:"violations"`
 		} `json:"validation_result"`
 	}
-	if err := json.Unmarshal(data, &decoded); err == nil {
+	// A type mismatch on one key still leaves every other key decoded.
+	if err := json.Unmarshal(data, &decoded); err == nil || partialDecode(data, err) {
 		raw := i.Raw
 		*i = Issue(decoded.alias)
 		i.Raw = raw
 		i.Row = rawScalarString(decoded.Row)
+		i.Value = rawScalarString(decoded.Value)
 		if decoded.ValidationResult != nil {
 			for _, v := range decoded.ValidationResult.Violations {
 				if v.ErrorType == "" {
@@ -371,6 +373,20 @@ func (i *Issue) UnmarshalJSON(data []byte) error {
 	// no information is lost.
 	i.Message = string(data)
 	return nil
+}
+
+// partialDecode reports whether err is a type mismatch on one field, after
+// which encoding/json has still populated every other field of the target.
+// Syntax errors and non-object input are not partial.
+func partialDecode(data []byte, err error) bool {
+	var typeErr *json.UnmarshalTypeError
+	if !errors.As(err, &typeErr) {
+		return false
+	}
+	// Only an object can be partially decoded; a bare scalar or array is a
+	// different shape altogether and is kept raw by the caller.
+	trimmed := bytes.TrimLeft(data, " \t\r\n")
+	return len(trimmed) > 0 && trimmed[0] == '{'
 }
 
 // rawScalarString renders a JSON string or number as text.

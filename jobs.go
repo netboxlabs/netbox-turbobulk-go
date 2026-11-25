@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"strconv"
 	"time"
 )
@@ -222,10 +223,12 @@ func (d *JobData) UnmarshalJSON(data []byte) error {
 	d.Raw = append(d.Raw[:0], data...)
 	type alias JobData
 	var decoded alias
-	if err := json.Unmarshal(data, &decoded); err != nil {
-		// Schema drift: keep the raw payload rather than failing the job.
+	if err := json.Unmarshal(data, &decoded); err != nil && !partialDecode(data, err) {
+		// Not an object at all: keep the raw payload rather than failing the job.
 		return nil //nolint:nilerr // tolerant by design; Raw preserves the payload
 	}
+	// On a type mismatch encoding/json has still filled every other field, so
+	// one drifted key never erases the counters next to it.
 	raw := d.Raw
 	*d = JobData(decoded)
 	d.Raw = raw
@@ -253,9 +256,15 @@ func (d *JobData) Int(name string) (int64, bool) {
 	if !ok {
 		return 0, false
 	}
-	var f float64
-	if err := json.Unmarshal(value, &f); err == nil {
-		return int64(f), true
+	var num json.Number
+	if err := json.Unmarshal(value, &num); err == nil {
+		if n, err := num.Int64(); err == nil {
+			return n, true
+		}
+		if f, err := num.Float64(); err == nil {
+			return int64(f), true
+		}
+		return 0, false
 	}
 	var s string
 	if err := json.Unmarshal(value, &s); err == nil {
@@ -306,7 +315,7 @@ func (r *PostHookResult) UnmarshalJSON(data []byte) error {
 		Message string          `json:"message"`
 		Error   string          `json:"error"`
 	}
-	if err := json.Unmarshal(data, &decoded); err != nil {
+	if err := json.Unmarshal(data, &decoded); err != nil && !partialDecode(data, err) {
 		return nil //nolint:nilerr // tolerant by design; Raw preserves the payload
 	}
 	raw := r.Raw
@@ -327,11 +336,15 @@ func (r *PostHookResult) Int(name string) (int64, bool) {
 	if err := json.Unmarshal(r.Raw, &fields); err != nil {
 		return 0, false
 	}
-	var f float64
-	if err := json.Unmarshal(fields[name], &f); err != nil {
+	var num json.Number
+	if err := json.Unmarshal(fields[name], &num); err != nil {
 		return 0, false
 	}
-	return int64(f), true
+	if n, err := num.Int64(); err == nil {
+		return n, true
+	}
+	f, err := num.Float64()
+	return int64(f), err == nil
 }
 
 // PollBackoff shapes the delay between job status polls.
@@ -415,7 +428,7 @@ func (c *Client) GetJob(ctx context.Context, jobID string) (*Job, error) {
 		return nil, errorf("job ID is required")
 	}
 	var job Job
-	if err := c.getJSON(ctx, c.apiBase+"/jobs/"+jobID+"/", &job); err != nil {
+	if err := c.getJSON(ctx, c.apiBase+"/jobs/"+url.PathEscape(jobID)+"/", &job); err != nil {
 		return nil, err
 	}
 	return &job, nil
@@ -503,7 +516,6 @@ func (c *Client) WaitForJob(ctx context.Context, jobID string, opts WaitOptions)
 
 			switch {
 			case job.Status == JobCompleted:
-				rows, _ := job.Data.Int("rows_affected")
 				progress.emit(Progress{
 					Event:     EventCompleted,
 					Message:   fmt.Sprintf("Completed: %s in %ss", formatRows(job), formatDuration(job)),
@@ -513,7 +525,7 @@ func (c *Client) WaitForJob(ctx context.Context, jobID string, opts WaitOptions)
 					Status:    job.Status,
 					Elapsed:   elapsed,
 					Job:       job,
-					RowCount:  rows,
+					RowCount:  rowCount(job),
 				})
 				return job, nil
 			case job.Status.IsFailure():
@@ -594,25 +606,74 @@ func formatRows(job *Job) string {
 	if d == nil {
 		return "N/A"
 	}
-	switch {
-	case d.RowsExported > 0 || d.Model != "" && job.Name == "Bulk Export":
+	switch job.kind() {
+	case kindExport:
 		return fmt.Sprintf("%d rows exported", d.RowsExported)
-	case d.Valid != nil:
+	case kindDryRun:
 		return fmt.Sprintf("%d rows validated", d.Rows)
-	case d.RowsDeleted > 0 || job.Name == "Bulk Delete":
+	case kindDelete:
 		if d.FKsNullified > 0 {
 			return fmt.Sprintf("%d rows deleted, %d references cleared", d.RowsDeleted, d.FKsNullified)
 		}
 		return fmt.Sprintf("%d rows deleted", d.RowsDeleted)
-	case d.RowsInserted > 0 || d.RowsUpdated > 0 || d.Mode != "":
+	case kindLoad:
 		if d.Mode == string(ModeUpsert) {
 			return fmt.Sprintf("%d rows inserted, %d updated", d.RowsInserted, d.RowsUpdated)
 		}
 		return fmt.Sprintf("%d rows inserted", d.RowsInserted)
-	case d.RowsAffected > 0:
+	}
+	if d.RowsAffected > 0 {
 		return fmt.Sprintf("%d rows affected", d.RowsAffected)
 	}
 	return "N/A rows"
+}
+
+// jobKind classifies a finished job from its data (and, failing that, the job
+// name the server assigns).
+type jobKind int
+
+const (
+	kindUnknown jobKind = iota
+	kindExport
+	kindDryRun
+	kindDelete
+	kindLoad
+)
+
+func (j *Job) kind() jobKind {
+	d := j.Data
+	switch {
+	case d == nil:
+		return kindUnknown
+	case d.Valid != nil:
+		return kindDryRun
+	case d.RowsExported > 0, j.Name == "Bulk Export":
+		return kindExport
+	case d.RowsDeleted > 0, j.Name == "Bulk Delete":
+		return kindDelete
+	case d.RowsInserted > 0, d.RowsUpdated > 0, d.Mode != "":
+		return kindLoad
+	}
+	return kindUnknown
+}
+
+// rowCount is the headline count for a finished job, by kind.
+func rowCount(job *Job) int64 {
+	d := job.Data
+	if d == nil {
+		return 0
+	}
+	switch job.kind() {
+	case kindExport:
+		return d.RowsExported
+	case kindDryRun:
+		return d.Rows
+	case kindDelete:
+		return d.RowsDeleted
+	case kindLoad:
+		return d.RowsInserted + d.RowsUpdated
+	}
+	return d.RowsAffected
 }
 
 func formatDuration(job *Job) string {

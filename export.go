@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/url"
+	"strconv"
 	"time"
 )
 
@@ -140,7 +142,7 @@ func (c *Client) Export(ctx context.Context, req ExportRequest) (*ExportResult, 
 	if format != FormatJSONL && format != FormatParquet {
 		return nil, errorf("invalid export format %q: use FormatJSONL or FormatParquet", format)
 	}
-	if err := validateWait(req.NoWait, req.PollInterval, req.Timeout); err != nil {
+	if err := validateWait(req.NoWait, req.PollInterval); err != nil {
 		return nil, err
 	}
 	progress := c.progressFor(req.Progress)
@@ -331,7 +333,7 @@ func (c *Client) exportDownloadURL(job *Job) string {
 	if job.Data != nil && job.Data.FileURL != "" {
 		return job.Data.FileURL
 	}
-	return c.apiBase + "/jobs/" + job.JobID + "/download/"
+	return c.apiBase + "/jobs/" + url.PathEscape(job.JobID) + "/download/"
 }
 
 // exportedRows returns an export job's row count, tolerating the field names
@@ -378,10 +380,8 @@ func formatCount(n int64, reported bool) string {
 	if !reported {
 		return "N/A"
 	}
-	return strconv64(n)
+	return formatInt(n)
 }
-
-func strconv64(n int64) string { return fmt.Sprintf("%d", n) }
 
 func firstNonEmpty(values ...string) string {
 	for _, v := range values {
@@ -391,3 +391,5 @@ func firstNonEmpty(values ...string) string {
 	}
 	return ""
 }
+
+func formatInt(n int64) string { return strconv.FormatInt(n, 10) }
