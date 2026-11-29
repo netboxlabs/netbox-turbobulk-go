@@ -1,0 +1,451 @@
+# TurboBulk User Guide
+
+## Overview
+
+TurboBulk is a high-performance bulk data API for NetBox. It loads, upserts, deletes and
+exports millions of rows using PostgreSQL `COPY`, staging tables and bulk SQL, at roughly
+100× the throughput of the REST API. This guide covers *how to use it well*: data formats,
+when it is the right tool, what it bypasses, validation modes, hooks and operational
+runbooks. The Go specifics of every call are in the [Client Library](client.md) reference.
+
+## Data formats
+
+### JSON Lines (JSONL) — default
+
+One JSON object per line, gzipped (`.jsonl.gz`) for transfer. It is the recommended format:
+easy to produce from any source, human-readable for debugging, and the client's helpers
+make it a one-liner.
+
+```json
+{"name": "site-1", "slug": "site-1", "status": "active"}
+{"name": "site-2", "slug": "site-2", "status": "active"}
+{"name": "site-3", "slug": "site-3", "status": "planned"}
+```
+
+```go
+type site struct {
+	Name   string `json:"name"`
+	Slug   string `json:"slug"`
+	Status string `json:"status"`
+}
+err := turbobulk.WriteJSONL("sites.jsonl.gz", sites) // gzip because of the .gz suffix
+```
+
+For large or generated data, stream instead of building a slice:
+
+```go
+w, err := turbobulk.CreateJSONL("sites.jsonl.gz")
+for row := range produce() {
+	if err := w.Encode(row); err != nil { ... }
+}
+err = w.Close()
+```
+
+### Parquet — high performance
+
+Apache Parquet is columnar and typed: smaller files for very large loads and a natural fit
+for exports that feed analytics tooling. The optional
+[`parquet` module](client.md#parquet) writes and reads it:
+
+```go
+import "github.com/netboxlabs/netbox-turbobulk-go/parquet"
+
+type site struct {
+	Name   string `parquet:"name"`
+	Slug   string `parquet:"slug"`
+	Status string `parquet:"status"`
+}
+err := parquet.WriteFile("sites.parquet", sites)
+```
+
+### Choosing a format
+
+**Use JSONL when** you want the simplest integration, your rows come from another system
+one at a time, you load moderate volumes (under ~100K rows), or you want to read the file.
+
+**Use Parquet when** you load very large datasets repeatedly, every bit of throughput
+matters, or the data already lives in a columnar pipeline (Arrow, pandas, DuckDB, Spark).
+
+Measured against the same server, Parquet is roughly 25–50% faster to ingest while gzipped
+JSONL files are 40–60% smaller.
+
+### Format detection
+
+The server detects the format from the file extension (`.jsonl`, `.jsonl.gz`, `.ndjson`,
+`.parquet`) and, failing that, from the content. Set `Format` on a request to force it.
+
+## When to use TurboBulk vs the REST API
+
+**Use TurboBulk for:** initial population (thousands of objects and up), scheduled full
+syncs from external systems, migrations between NetBox instances, analytics and reporting
+exports.
+
+**Use the REST API for:** interactive changes, small batches (under ~1,000 objects),
+operations that depend on custom validators or plugin signal handlers.
+
+| Scenario | Recommendation | Reason |
+|---|---|---|
+| Initial population > 1K objects | TurboBulk | Throughput |
+| Ongoing sync from a CMDB | TurboBulk | Efficient batches, upsert by natural key |
+| Migration between instances | TurboBulk | Millions of rows, export + load round trip |
+| Changes needing an audit trail | TurboBulk | ObjectChange records are generated |
+| Changes needing webhooks/events | TurboBulk | Events dispatched asynchronously after the job |
+| Interactive single-object edits | REST API | Full validation, immediate feedback |
+| < 1,000 objects with complex rules | REST API | Simpler, every validation layer runs |
+
+## What gets bypassed
+
+TurboBulk writes with raw SQL for speed, which means Django's `save()`, signals and
+validators do not run per object. Know the trade-offs.
+
+### Features not applied during bulk operations
+
+| Feature | REST API | TurboBulk | Impact |
+|---|---|---|---|
+| Webhooks / events | Per object, synchronously | **Async dispatch** after the job (default on) | Consumers are notified once the job completes; skipped for branch loads (fire at merge) |
+| Event rules | Per object | Async dispatch | Same pipeline as webhooks |
+| Custom scripts / plugin signals | Per object | Not triggered | Plugin hooks do not fire |
+| Custom validators | Run | Database constraints + optional Django validation | Gaps for complex models unless `ValidationFull` |
+| Object changelog | Per object | **Generated** (default on) | Disable with `CreateChangelogs: turbobulk.Bool(false)` |
+
+### What still works
+
+| Feature | Behaviour |
+|---|---|
+| Database constraints | Foreign key, unique, NOT NULL and check constraints are enforced |
+| Custom fields | Supported: put a JSON object in `custom_field_data` |
+| Tags | Supported: list of slugs in the virtual `_tags` column |
+| Permissions | Model permissions and ObjectPermission constraints checked before and during the job |
+| Transaction safety | Whole-job rollback on any error; no partial commits |
+| Changelog | Generated by default; off for speed |
+| Branching | Load, delete and export can target a branch |
+| Save hooks | Opt-in bulk SQL replication of `save()` side effects (below) |
+
+### Save hooks (`ApplySaveHooks`)
+
+Off by default. When `ApplySaveHooks: turbobulk.Bool(true)` is set, TurboBulk runs bulk
+SQL fix-ups after the merge that replicate what each model's `save()` would have computed:
+
+- **Custom field defaults** for fields you did not supply
+- **Location inheritance**: a device takes `location` from its rack
+- **Airflow / platform inheritance** from the device type (insert only)
+- **Unit normalisation**: `_abs_weight`, `_abs_length`, `_abs_distance`, `_abs_diameter`, `_abs_max_flow`
+- **Scope cache fields** on prefixes, circuit terminations, clusters
+- **Circuit termination links**, **VLAN group totals**, lower-cased **DNS names**, **IP range sizes**, wireless link device caches
+
+They are bulk `UPDATE`s, so the cost is near-constant regardless of batch size. Plugin models
+with `save()` overrides that have no SQL equivalent fall back to per-object `save()`.
+
+```go
+job, err := client.Load(ctx, turbobulk.LoadRequest{
+	Model: "dcim.device", DataPath: "devices.jsonl.gz",
+	ApplySaveHooks: turbobulk.Bool(true),
+})
+fmt.Println("save hooks applied to", job.Data.SaveHooksApplied, "rows")
+```
+
+## Validation modes
+
+The REST API runs five validation layers: field validation, cross-field validation, model
+`clean()` business logic, custom validators and database constraints. TurboBulk lets you
+choose how many of those to pay for with `ValidationMode`.
+
+| Mode | Speed | What runs |
+|---|---|---|
+| `ValidationNone` | Fastest | Database constraints only |
+| `ValidationAuto` (default) | Fast | Database constraints + model-specific pre-validation rules (IPAM) |
+| `ValidationFull` | Substantially slower | Database constraints + Django `full_clean()` per row |
+
+### `ValidationNone`
+
+Only PostgreSQL enforces anything: foreign keys, unique constraints, NOT NULL, checks.
+Use for data from a trusted source (another NetBox, a validated CMDB) when speed is
+critical. Data that satisfies the database but violates business rules is accepted; a device
+in a rack at a different site, for instance.
+
+### `ValidationAuto` (default)
+
+Adds TurboBulk's own pre-validation rules, which run as SQL over the staging table before
+the merge and report findings per row:
+
+| Rule | Model | Catches |
+|---|---|---|
+| `ipaddress_network_broadcast` | `ipam.ipaddress` | Network or broadcast address used as a host address |
+| `ipaddress_vrf_uniqueness` | `ipam.ipaddress` | Duplicates within the batch or against the VRF when it enforces uniqueness |
+| `prefix_network_portion` | `ipam.prefix` | Prefixes whose network portion is wrong |
+| `prefix_vrf_uniqueness` | `ipam.prefix` | Duplicate prefixes in a VRF that enforces uniqueness |
+
+Findings appear in a dry run as one `Issue` per row (`Row`, `Rule`, `Message`), and fail a
+real load before anything is written.
+
+### `ValidationFull`
+
+Runs Django's `full_clean()` on every merged row inside the transaction and rolls the whole
+load back if any row fails. Use it for data from untrusted sources and for models with
+heavy `clean()` logic. Custom validators from `PLUGINS_CONFIG` and DRF serializer
+validation still do not run.
+
+Models that benefit most: `dcim.cable` (profile compatibility, endpoints), `dcim.device`
+(site/location/rack consistency, rack position, primary IPs), `dcim.interface` (LAG and
+parent rules), console and power ports, `circuits.circuittermination`.
+
+Full validation needs merged rows, so the server **skips it in dry runs**: a `Validate`
+with `ValidationFull` reports pre-validation findings only. Run it on the real load.
+
+### What is always enforced
+
+Regardless of mode: foreign key references, unique constraints, NOT NULL, and check
+constraints. Any failure rolls back the entire job.
+
+```go
+// Full validation for cables
+job, err := client.Load(ctx, turbobulk.LoadRequest{Model: "dcim.cable", DataPath: "cables.jsonl.gz", ValidationMode: turbobulk.ValidationFull})
+
+// No validation for trusted migration data
+job, err = client.Load(ctx, turbobulk.LoadRequest{Model: "dcim.site", DataPath: "sites.jsonl.gz", ValidationMode: turbobulk.ValidationNone})
+```
+
+### Best practices
+
+1. **Know your source.** Trusted → `ValidationAuto` or `ValidationNone`; spreadsheets and
+   unknown systems → `ValidationFull`.
+2. **Dry-run first.** `Validate` costs one job and returns per-row findings.
+3. **Sample complex models.** Load a few hundred cables with `ValidationFull` before the
+   full batch.
+4. **Use the REST API for small, rule-heavy batches.**
+5. **Custom validators do not run.** Pre-validate externally if you depend on them.
+
+## Foreign key requirements
+
+Foreign keys are integer primary keys in `<field>_id` columns. Nested objects and name
+lookups are not resolved.
+
+```go
+// CORRECT
+device := map[string]any{"name": "device-1", "site_id": 123, "device_type_id": 456, "role_id": 789, "status": "active"}
+
+// WRONG
+device := map[string]any{"name": "device-1", "site": map[string]any{"name": "NYC-DC1"}}
+```
+
+### Recommended workflow
+
+1. **Export or list reference data** and build name → id maps:
+
+   ```go
+   type ref struct {
+   	ID   int    `json:"id"`
+   	Slug string `json:"slug"`
+   }
+   sites, err := turbobulk.RESTList[ref](ctx, client, "/api/dcim/sites/", url.Values{"brief": {"1"}})
+   siteID := map[string]int{}
+   for _, s := range sites {
+   	siteID[s.Slug] = s.ID
+   }
+   ```
+
+   For large reference tables, `Export` with `Fields: []string{"id", "slug"}` and
+   `ReadJSONL` is faster than paging the REST API.
+
+2. **Create missing reference objects** with `RESTPost` (manufacturers, roles, tags).
+3. **Transform** source rows to use the ids.
+4. **Validate, then load.**
+
+The [device-inventory example](../examples/device-inventory/main.go) does exactly this.
+
+## Post-operation hooks
+
+Hooks run after the merge, inside the job, and keep NetBox's derived data consistent.
+
+| Hook | Constant | Default | Purpose | Cost |
+|---|---|---|---|---|
+| `fix_denormalized` | `HookFixDenormalized` | on | Sync `_site`/`_location`/`_rack` on components after device changes | Low |
+| `rebuild_search_index` | `HookRebuildSearchIndex` | on | Re-cache the global search index for the touched objects | Scales with the load |
+| `rebuild_cable_paths` | `HookRebuildCablePaths` | on | Recompute cable path traces after cable changes | High |
+| `fix_counters` | `HookFixCounters` | on | Update counter caches (`_interface_count`, …) | Low |
+| `fix_cable_links` | `HookFixCableLinks` | on | Denormalise cable link columns on terminations | Low |
+
+Hooks that do not apply to a model report themselves as skipped rather than failing:
+
+```go
+job, err := client.Load(ctx, turbobulk.LoadRequest{
+	Model: "dcim.device", DataPath: "devices.jsonl.gz",
+	PostHooks: map[string]bool{
+		turbobulk.HookFixDenormalized:    true,
+		turbobulk.HookRebuildSearchIndex: true,
+		turbobulk.HookFixCounters:        true,
+		turbobulk.HookRebuildCablePaths:  false, // nothing to rebuild for devices
+	},
+})
+for name, hook := range job.Data.PostHooks {
+	switch {
+	case hook.Skipped:
+		fmt.Printf("%s skipped: %s\n", name, hook.Reason)
+	case hook.Success:
+		fmt.Printf("%s ok: %s\n", name, hook.Message)
+	default:
+		fmt.Printf("%s FAILED: %s\n", name, hook.Error)
+	}
+}
+```
+
+Hooks not named in `PostHooks` keep their server default; an empty, non-nil map
+(`map[string]bool{}`) disables them all.
+
+### When to disable hooks
+
+| Hook | Disable when |
+|---|---|
+| `fix_denormalized` | Never: disabling leaves components pointing at the wrong site |
+| `rebuild_search_index` | Rarely: it only re-caches the touched objects. Only if you run `manage.py reindex` afterwards anyway |
+| `rebuild_cable_paths` | Any non-cable operation |
+| `fix_counters` | Rarely: multi-stage imports where counts are temporarily wrong by design |
+| `fix_cable_links` | Any non-cable operation |
+
+## Operational runbooks
+
+### Initial data load
+
+**Goal:** populate a fresh NetBox from an external system.
+
+1. **Export reference data** (when migrating from another NetBox):
+   ```go
+   for _, model := range []string{"dcim.site", "dcim.manufacturer", "dcim.devicetype", "dcim.devicerole"} {
+   	res, err := client.Export(ctx, turbobulk.ExportRequest{Model: model, OutputPath: model + ".jsonl.gz"})
+   	...
+   }
+   ```
+2. **Build id maps** from source identifiers to NetBox primary keys.
+3. **Transform** source data to primary-key foreign keys; ensure required columns are present (`Template` tells you which).
+4. **Load in dependency order:**
+   ```
+   a. regions, sites, locations
+   b. manufacturers, device types, device roles, platforms
+   c. racks
+   d. devices
+   e. interfaces and other components
+   f. prefixes, IP addresses
+   g. cables
+   ```
+   For a first load, `CreateChangelogs: turbobulk.Bool(false)` and
+   `DispatchEvents: turbobulk.Bool(false)` remove overhead nobody will consume.
+5. **Verify:** compare counts with the source (`RESTGet` with `limit=1` returns `count`), spot-check devices, confirm foreign keys resolve.
+
+### Ongoing sync
+
+**Goal:** keep NetBox aligned with a CMDB on a schedule.
+
+1. **Export current state**, narrowly:
+   ```go
+   res, err := client.Export(ctx, turbobulk.ExportRequest{
+   	Model: "dcim.device", Fields: []string{"id", "name", "site_id", "status", "serial"},
+   	ClientCacheKey: saved.Key, ClientCacheVersion: saved.Version, // 304 when nothing changed
+   })
+   ```
+2. **Diff** against the source: inserts, updates, deletes.
+3. **Upsert** the inserts and updates by natural key; **delete** the removals by key fields.
+4. **Check the job results** (`RowsInserted`, `RowsUpdated`, `RowsDeleted`) against the diff you computed.
+5. **Spot-check** critical changes.
+
+### Troubleshooting
+
+| Error | Cause | Resolution |
+|---|---|---|
+| `foreign_key` violation | Referenced object missing | Load parents first; verify ids |
+| `unique` violation | Duplicate key | Deduplicate, or use `ModeUpsert` |
+| `not_null` violation | Required column missing | Compare with `Template` / `ModelSchema` |
+| `ErrPermissionDenied` | Missing model permission | Request add/change/delete from your administrator |
+| `ErrWritesDisabled` | `enable_writes: False` | Ask your administrator to enable writes |
+| `file_size_exceeded` (413) | Upload above the server limit (1 GB default) | Split the file |
+
+The [Troubleshooting Guide](troubleshooting.md) has the long version.
+
+## Platform configuration
+
+NetBox Cloud and NetBox Enterprise ship TurboBulk pre-configured:
+
+- **Write APIs** are disabled by default (`enable_writes: False`). Load and delete return
+  `403` (the client maps it to `ErrWritesDisabled`); export and read endpoints work.
+- **Maximum upload size:** 1 GB per file.
+- **Job timeout:** 1 hour.
+- **Export caching:** enabled, 24-hour TTL.
+
+Contact NetBox Labs support to adjust these for your instance.
+
+## Security considerations
+
+- Every request is authenticated with a NetBox token; the client never sends it anywhere
+  except the configured base URL (download redirects to object storage go without it).
+- Standard NetBox permissions apply: insert needs `add`, upsert `add` + `change`, delete
+  `delete`, export `view`. ObjectPermission constraints are enforced row by row during the
+  job; a batch with any out-of-scope row fails as a whole.
+- Write-enabled tokens are required for load and delete; read-only tokens can export.
+- Uploads are validated for format and size.
+
+## Changelog generation
+
+ObjectChange records are generated by default, so bulk changes appear in NetBox's changelog
+and audit history like REST changes do.
+
+```go
+// Default: changelogs on
+job, err := client.Load(ctx, turbobulk.LoadRequest{Model: "dcim.device", DataPath: path})
+
+// Off for raw speed
+job, err = client.Load(ctx, turbobulk.LoadRequest{Model: "dcim.device", DataPath: path, CreateChangelogs: turbobulk.Bool(false)})
+fmt.Println(job.Data.ChangelogsCreated)
+```
+
+Disable for initial migrations, very large imports where changelog table growth matters,
+and ephemeral data. Keep enabled for production changes that need auditing or compliance.
+
+## Event dispatch
+
+Webhooks and event rules are dispatched asynchronously after the job completes, through
+NetBox's normal event pipeline. `job.Data.EventDispatchJobID` names the dispatch job.
+
+```go
+job, err := client.Load(ctx, turbobulk.LoadRequest{Model: "dcim.device", DataPath: path, DispatchEvents: turbobulk.Bool(false)})
+```
+
+Disable for initial loads and imports whose event volume would overwhelm consumers. Leave
+unset (`nil`) to follow the server's global `dispatch_events` setting.
+
+Branch-scoped operations skip dispatch entirely; `job.Data.EventDispatchNote` says so.
+Events for branch changes fire when the branch is merged. See [Branching](branching.md).
+
+## Export caching
+
+The server keeps the file of each completed export and serves it again while the model's
+data is unchanged.
+
+```go
+req := turbobulk.ExportRequest{Model: "dcim.device", Fields: []string{"id", "name", "serial"}}
+
+// Has anything changed? No transfer either way.
+probe, err := client.CheckExportCache(ctx, req)
+if probe.Cached {
+	// use the local copy
+} else {
+	res, err := client.Export(ctx, req) // regenerates and downloads
+}
+
+// Conditional request: 304 when your copy is current
+req.ClientCacheKey, req.ClientCacheVersion = res.CacheKey, res.CacheVersion
+cond, err := client.Export(ctx, req)
+if cond.NotModified { ... }
+
+// Bypass the cache
+fresh, err := client.Export(ctx, turbobulk.ExportRequest{Model: "dcim.device", ForceRefresh: true})
+```
+
+## NetBox Branching
+
+Set `Branch` on a load, delete or export to work inside a netbox-branching branch:
+
+```go
+job, err := client.Load(ctx, turbobulk.LoadRequest{Model: "dcim.device", DataPath: path, Branch: "dc2-provisioning"})
+```
+
+Workflow: create the branch (REST), wait for `ready`, bulk load, review in the NetBox UI,
+merge. The [Branching guide](branching.md) has the details and a full Go walkthrough.
